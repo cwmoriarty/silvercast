@@ -1,0 +1,287 @@
+package com.cwmoriarty.silvercast.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.cwmoriarty.silvercast.MainActivity
+import com.cwmoriarty.silvercast.SilvercastApplication
+import com.cwmoriarty.silvercast.core.PlaybackState
+import com.cwmoriarty.silvercast.core.ProtocolId
+import com.cwmoriarty.silvercast.core.ReceiverProtocol
+import com.cwmoriarty.silvercast.settings.SilvercastSettings
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+
+class ReceiverForegroundService : Service() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var multicastLock: WifiManager.MulticastLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var lastSettings: SilvercastSettings? = null
+    private lateinit var takeoverController: ForegroundTakeoverController
+
+    override fun onCreate() {
+        super.onCreate()
+        ensureNotificationChannels()
+        acquireNetworkLocks()
+
+        takeoverController = ForegroundTakeoverController(
+            canDrawOverlays = { Settings.canDrawOverlays(this) },
+            launchActivity = { launchMainActivity() },
+            postTakeoverNotification = { title -> postIncomingCastNotification(title) }
+        )
+
+        val app = application as SilvercastApplication
+        registerProtocolEngines(app)
+
+        serviceScope.launch {
+            app.settingsRepository.settings.distinctUntilChanged().collect { settings ->
+                lastSettings = settings
+                syncProtocols(app.playbackCoordinator.registeredProtocols(), settings)
+            }
+        }
+
+        serviceScope.launch {
+            var wasIdle = true
+            app.playbackCoordinator.state.collect { state ->
+                val isIdle = state is PlaybackState.Idle
+                if (wasIdle && !isIdle) {
+                    wakeDisplayBriefly()
+                    val title = when (state) {
+                        is PlaybackState.AudioPlaying -> state.metadata.title
+                        is PlaybackState.VideoPlaying -> state.metadata.title
+                        is PlaybackState.WebSessionPlaying -> state.title
+                        is PlaybackState.Error -> state.message
+                        PlaybackState.Idle -> "Silvercast"
+                    }
+                    takeoverController.onIncomingCast(title)
+                }
+                wasIdle = isIdle
+            }
+        }
+
+        registerNetworkCallback(app)
+    }
+
+    private fun registerProtocolEngines(app: SilvercastApplication) {
+        // Wired in Task 5 once protocol engines and Media3PlayerController are ready.
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val notification = buildForegroundNotification("Ready for casts")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        val app = application as SilvercastApplication
+        serviceScope.launch {
+            app.playbackCoordinator.registeredProtocols().forEach {
+                runCatching { it.stop() }
+            }
+        }
+        unregisterNetworkCallback()
+        releaseNetworkLocks()
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    private suspend fun syncProtocols(
+        protocols: List<ReceiverProtocol>,
+        settings: SilvercastSettings
+    ) {
+        protocols.forEach { protocol ->
+            val enabled = when (protocol.id) {
+                ProtocolId.DLNA -> settings.dlnaEnabled
+                ProtocolId.YOUTUBE -> settings.youtubeEnabled
+                ProtocolId.AIRPLAY -> settings.airplayEnabled
+                ProtocolId.SPOTIFY -> settings.spotifyEnabled
+            }
+            runCatching {
+                protocol.stop()
+                if (enabled) {
+                    protocol.start(settings.deviceName)
+                }
+            }
+        }
+    }
+
+    private fun acquireNetworkLocks() {
+        val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        multicastLock = wifiManager?.createMulticastLock("silvercast_multicast")?.apply {
+            setReferenceCounted(false)
+            acquire()
+        }
+        @Suppress("DEPRECATION")
+        wifiLock = wifiManager?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "silvercast_wifi")?.apply {
+            setReferenceCounted(false)
+            acquire()
+        }
+    }
+
+    private fun releaseNetworkLocks() {
+        runCatching { multicastLock?.takeIf { it.isHeld }?.release() }
+        runCatching { wifiLock?.takeIf { it.isHeld }?.release() }
+    }
+
+    private fun registerNetworkCallback(app: SilvercastApplication) {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val current = lastSettings ?: return
+                serviceScope.launch {
+                    syncProtocols(app.playbackCoordinator.registeredProtocols(), current)
+                }
+            }
+        }
+        networkCallback = callback
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        runCatching { cm.registerNetworkCallback(request, callback) }
+    }
+
+    private fun unregisterNetworkCallback() {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        networkCallback?.let { runCatching { cm.unregisterNetworkCallback(it) } }
+        networkCallback = null
+    }
+
+    private fun wakeDisplayBriefly() {
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+        @Suppress("DEPRECATION")
+        val lock = pm.newWakeLock(
+            PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+            "silvercast:cast_wake"
+        )
+        runCatching { lock.acquire(5_000L) }
+    }
+
+    private fun launchMainActivity() {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        startActivity(intent)
+    }
+
+    private fun ensureNotificationChannels() {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_SERVICE,
+                "Silvercast Receiver",
+                NotificationManager.IMPORTANCE_LOW
+            )
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_TAKEOVER,
+                "Incoming Casts",
+                NotificationManager.IMPORTANCE_HIGH
+            )
+        )
+    }
+
+    private fun buildForegroundNotification(text: String): Notification {
+        val launchIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            this,
+            NOTIFICATION_ID,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(this, CHANNEL_SERVICE)
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle("Silvercast")
+            .setContentText(text)
+            .setOngoing(true)
+            .setContentIntent(pi)
+            .build()
+    }
+
+    private fun postIncomingCastNotification(title: String) {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val launchIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            this,
+            TAKEOVER_NOTIFICATION_ID,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(this, CHANNEL_TAKEOVER)
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle("Now Casting")
+            .setContentText(title)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setFullScreenIntent(pi, true)
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build()
+        manager.notify(TAKEOVER_NOTIFICATION_ID, notification)
+    }
+
+    companion object {
+        private const val CHANNEL_SERVICE = "silvercast_service"
+        private const val CHANNEL_TAKEOVER = "silvercast_takeover"
+        private const val NOTIFICATION_ID = 1001
+        private const val TAKEOVER_NOTIFICATION_ID = 1003
+
+        fun start(context: Context) {
+            ContextCompat.startForegroundService(
+                context,
+                Intent(context, ReceiverForegroundService::class.java)
+            )
+        }
+
+        fun stop(context: Context) {
+            context.stopService(Intent(context, ReceiverForegroundService::class.java))
+        }
+
+        fun resolveLocalIpv4Address(): String {
+            return runCatching {
+                NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+                    .filter { it.isUp && !it.isLoopback }
+                    .flatMap { it.inetAddresses.toList() }
+                    .firstOrNull { it is Inet4Address && !it.isLoopbackAddress }
+                    ?.hostAddress
+            }.getOrNull() ?: "127.0.0.1"
+        }
+    }
+}
