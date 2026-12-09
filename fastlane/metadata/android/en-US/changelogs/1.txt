@@ -1,0 +1,5 @@
+Initial release (v0.1.0):
+- Always-on landscape clock and Now Playing display
+- DLNA / UPnP audio and video receiver
+- YouTube TV casting (DIAL + TV-code linking)
+- Automatic source handoff and screen wake

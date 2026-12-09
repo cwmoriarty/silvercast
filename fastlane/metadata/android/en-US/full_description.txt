@@ -1,0 +1,9 @@
+Silvercast turns an Echo Show 8 (running LineageOS), Android tablet, or Android TV into a dedicated countertop media receiver.
+
+What works out of the box:
+- DLNA / UPnP MediaRenderer: Cast audio and video from BubbleUPnP, VLC, Plex, Jellyfin, and other DLNA apps with album art, playback controls, and volume.
+- YouTube on TV: Cast directly from the YouTube app or link with a TV code. Supports YouTube sign-in and YouTube Premium.
+- Always-on countertop display: Clean clock when idle, automatic switch to Now Playing or full-screen video when a cast starts.
+- Clean source handoff: Starting a new cast stops the previous stream automatically.
+
+No ads, no tracking, and no Google Play Services required.
