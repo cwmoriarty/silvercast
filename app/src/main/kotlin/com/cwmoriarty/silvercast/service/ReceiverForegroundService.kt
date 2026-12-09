@@ -24,7 +24,9 @@ import com.cwmoriarty.silvercast.SilvercastApplication
 import com.cwmoriarty.silvercast.core.PlaybackState
 import com.cwmoriarty.silvercast.core.ProtocolId
 import com.cwmoriarty.silvercast.core.ReceiverProtocol
+import com.cwmoriarty.silvercast.dlna.DlnaProtocolEngine
 import com.cwmoriarty.silvercast.settings.SilvercastSettings
+import com.cwmoriarty.silvercast.youtube.YouTubeProtocolEngine
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import kotlinx.coroutines.CoroutineScope
@@ -87,7 +89,24 @@ class ReceiverForegroundService : Service() {
     }
 
     private fun registerProtocolEngines(app: SilvercastApplication) {
-        // Wired in Task 5 once protocol engines and Media3PlayerController are ready.
+        val existingIds = app.playbackCoordinator.registeredProtocols().map { it.id }.toSet()
+        if (ProtocolId.DLNA !in existingIds) {
+            app.playbackCoordinator.register(
+                DlnaProtocolEngine(
+                    coordinator = app.playbackCoordinator,
+                    playerBridge = app.media3PlayerController,
+                    hostAddressProvider = { resolveLocalIpv4Address() }
+                )
+            )
+        }
+        if (ProtocolId.YOUTUBE !in existingIds) {
+            app.playbackCoordinator.register(
+                YouTubeProtocolEngine(
+                    coordinator = app.playbackCoordinator,
+                    hostAddressProvider = { resolveLocalIpv4Address() }
+                )
+            )
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
