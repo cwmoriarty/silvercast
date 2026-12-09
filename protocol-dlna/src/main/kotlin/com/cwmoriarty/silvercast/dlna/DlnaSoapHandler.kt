@@ -29,7 +29,7 @@ class DlnaSoapHandler(private val callbacks: DlnaCallbacks) {
         val action = soapActionHeader.trim().trim('"').substringAfter('#')
         return when (action) {
             "SetAVTransportURI" -> {
-                val uri = extractElement(body, "CurrentURI").orEmpty()
+                val uri = unescapeXml(extractElement(body, "CurrentURI").orEmpty())
                 val metadata = extractElement(body, "CurrentURIMetaData")
                 callbacks.onSetUri(uri, metadata)
                 okResponse(AV_TRANSPORT_NS, "SetAVTransportURIResponse", "")
@@ -156,6 +156,15 @@ class DlnaSoapHandler(private val callbacks: DlnaCallbacks) {
             .replace("<", "&lt;")
             .replace(">", "&gt;")
             .replace("\"", "&quot;")
+    }
+
+    private fun unescapeXml(input: String): String {
+        return input
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&amp;", "&")
     }
 
     companion object {

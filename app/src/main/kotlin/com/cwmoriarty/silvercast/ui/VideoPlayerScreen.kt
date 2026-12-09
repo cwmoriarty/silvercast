@@ -1,6 +1,8 @@
 package com.cwmoriarty.silvercast.ui
 
 import android.annotation.SuppressLint
+import android.os.Handler
+import android.os.Looper
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -114,27 +116,24 @@ fun Media3VideoScreen(
     }
 }
 
+object WebViewUrlGuard {
+    fun shouldLoad(lastRequestedUrl: String?, nextRequestedUrl: String): Boolean {
+        return lastRequestedUrl != nextRequestedUrl
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun YouTubeWebViewScreen(
     state: PlaybackState.WebSessionPlaying,
+    onBindStopHook: ((() -> Unit)?) -> Unit = {},
     onStop: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var showStopButton by remember { mutableStateOf(true) }
-
-    LaunchedEffect(showStopButton) {
-        if (showStopButton) {
-            delay(4_000L)
-            showStopButton = false
-        }
-    }
-
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
-            .clickable { showStopButton = true }
     ) {
         AndroidView(
             factory = { ctx ->
@@ -154,34 +153,41 @@ fun YouTubeWebViewScreen(
                     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     webViewClient = WebViewClient()
                     webChromeClient = WebChromeClient()
+                    tag = state.url
                     loadUrl(state.url)
+                    onBindStopHook {
+                        Handler(Looper.getMainLooper()).post {
+                            runCatching { loadUrl("about:blank") }
+                        }
+                    }
                 }
             },
             update = { webView ->
-                if (webView.url != state.url) {
+                val lastRequested = webView.tag as? String
+                if (WebViewUrlGuard.shouldLoad(lastRequested, state.url)) {
+                    webView.tag = state.url
                     webView.loadUrl(state.url)
                 }
             },
             onRelease = { webView ->
+                onBindStopHook(null)
                 webView.loadUrl("about:blank")
                 webView.destroy()
             },
             modifier = Modifier.fillMaxSize()
         )
 
-        if (showStopButton) {
-            FilledTonalIconButton(
-                onClick = onStop,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(24.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = "Stop YouTube",
-                    tint = MaterialTheme.colorScheme.onSurface
-                )
-            }
+        FilledTonalIconButton(
+            onClick = onStop,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(20.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = "Stop YouTube",
+                tint = MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }

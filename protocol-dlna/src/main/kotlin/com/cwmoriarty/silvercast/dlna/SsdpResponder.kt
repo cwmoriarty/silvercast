@@ -55,15 +55,16 @@ class SsdpResponder(
     fun stop() {
         listenJob?.cancel()
         listenJob = null
-        runCatching {
-            socket?.let { ms ->
+        val ms = socket
+        socket = null
+        if (ms != null) {
+            runCatching {
                 val group = InetAddress.getByName(MULTICAST_ADDRESS)
                 @Suppress("DEPRECATION")
                 ms.leaveGroup(group)
-                ms.close()
             }
+            runCatching { ms.close() }
         }
-        socket = null
     }
 
     private fun sendNotifyAlive(ms: MulticastSocket, group: InetAddress) {

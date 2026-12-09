@@ -6,6 +6,7 @@ import android.os.Looper
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.cwmoriarty.silvercast.dlna.DlnaMediaPlayerBridge
@@ -16,6 +17,8 @@ class Media3PlayerController(context: Context) : DlnaMediaPlayerBridge {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val cachedPositionMs = AtomicLong(0L)
     private val cachedDurationMs = AtomicLong(0L)
+    @Volatile
+    var onPlaybackEnded: (() -> Unit)? = null
 
     val player: ExoPlayer = ExoPlayer.Builder(context.applicationContext)
         .setAudioAttributes(
@@ -34,6 +37,13 @@ class Media3PlayerController(context: Context) : DlnaMediaPlayerBridge {
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     cachedDurationMs.set(player.duration.coerceAtLeast(0L))
                     cachedPositionMs.set(player.currentPosition.coerceAtLeast(0L))
+                    if (playbackState == Player.STATE_ENDED) {
+                        onPlaybackEnded?.invoke()
+                    }
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    onPlaybackEnded?.invoke()
                 }
             })
         }

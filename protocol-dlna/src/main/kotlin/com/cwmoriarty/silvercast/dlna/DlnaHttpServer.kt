@@ -31,13 +31,13 @@ class DlnaHttpServer(
                     )
                 }
                 get("/avtransport/scpd.xml") {
-                    call.respondText(MINIMAL_SCPD_XML, ContentType.Text.Xml)
+                    call.respondText(AV_TRANSPORT_SCPD_XML, ContentType.Text.Xml)
                 }
                 get("/renderingcontrol/scpd.xml") {
-                    call.respondText(MINIMAL_SCPD_XML, ContentType.Text.Xml)
+                    call.respondText(RENDERING_CONTROL_SCPD_XML, ContentType.Text.Xml)
                 }
                 get("/connectionmanager/scpd.xml") {
-                    call.respondText(MINIMAL_SCPD_XML, ContentType.Text.Xml)
+                    call.respondText(CONNECTION_MANAGER_SCPD_XML, ContentType.Text.Xml)
                 }
                 post("/avtransport/control") {
                     val action = call.request.headers["SOAPACTION"].orEmpty()
@@ -108,10 +108,39 @@ class DlnaHttpServer(
 </root>"""
         }
 
-        private const val MINIMAL_SCPD_XML = """<?xml version="1.0" encoding="utf-8"?>
+        const val AV_TRANSPORT_SCPD_XML = """<?xml version="1.0" encoding="utf-8"?>
 <scpd xmlns="urn:schemas-upnp-org:service-1-0">
   <specVersion><major>1</major><minor>0</minor></specVersion>
-  <actionList/>
+  <actionList>
+    <action><name>SetAVTransportURI</name></action>
+    <action><name>Play</name></action>
+    <action><name>Pause</name></action>
+    <action><name>Stop</name></action>
+    <action><name>Seek</name></action>
+    <action><name>GetTransportInfo</name></action>
+    <action><name>GetPositionInfo</name></action>
+  </actionList>
+  <serviceStateTable/>
+</scpd>"""
+
+        const val RENDERING_CONTROL_SCPD_XML = """<?xml version="1.0" encoding="utf-8"?>
+<scpd xmlns="urn:schemas-upnp-org:service-1-0">
+  <specVersion><major>1</major><minor>0</minor></specVersion>
+  <actionList>
+    <action><name>GetVolume</name></action>
+    <action><name>SetVolume</name></action>
+    <action><name>GetMute</name></action>
+    <action><name>SetMute</name></action>
+  </actionList>
+  <serviceStateTable/>
+</scpd>"""
+
+        const val CONNECTION_MANAGER_SCPD_XML = """<?xml version="1.0" encoding="utf-8"?>
+<scpd xmlns="urn:schemas-upnp-org:service-1-0">
+  <specVersion><major>1</major><minor>0</minor></specVersion>
+  <actionList>
+    <action><name>GetProtocolInfo</name></action>
+  </actionList>
   <serviceStateTable/>
 </scpd>"""
     }

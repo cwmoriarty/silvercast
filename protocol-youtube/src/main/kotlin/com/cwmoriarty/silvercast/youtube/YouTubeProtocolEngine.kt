@@ -13,6 +13,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class YouTubeProtocolEngine(
     private val coordinator: PlaybackCoordinator,
@@ -25,9 +27,12 @@ class YouTubeProtocolEngine(
     private val _status = MutableStateFlow(ProtocolStatus.STOPPED)
     override val status: StateFlow<ProtocolStatus> = _status.asStateFlow()
 
+    private val lifecycleMutex = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var deviceName: String = "Silvercast"
     private var currentVolume: Float = 0.8f
+    @Volatile
+    var onStopWebView: (() -> Unit)? = null
 
     private val appStateController = DialAppStateController(
         onLaunch = { params -> handleIncomingDialLaunch(params) },
@@ -67,26 +72,33 @@ class YouTubeProtocolEngine(
     }
 
     override suspend fun start(deviceName: String) {
-        this.deviceName = deviceName
-        _status.value = ProtocolStatus.STARTING
-        try {
-            httpServer.start()
-            ssdpResponder.start(scope)
-            _status.value = ProtocolStatus.RUNNING
-        } catch (_: Exception) {
-            _status.value = ProtocolStatus.ERROR
+        lifecycleMutex.withLock {
+            this.deviceName = deviceName
+            _status.value = ProtocolStatus.STARTING
+            try {
+                httpServer.start()
+                ssdpResponder.start(scope)
+                _status.value = ProtocolStatus.RUNNING
+            } catch (_: Exception) {
+                ssdpResponder.stop()
+                httpServer.stop()
+                _status.value = ProtocolStatus.ERROR
+            }
         }
     }
 
     override suspend fun stop() {
-        ssdpResponder.stop()
-        httpServer.stop()
-        appStateController.markStopped()
-        _status.value = ProtocolStatus.STOPPED
+        lifecycleMutex.withLock {
+            ssdpResponder.stop()
+            httpServer.stop()
+            appStateController.markStopped()
+            _status.value = ProtocolStatus.STOPPED
+        }
     }
 
     override suspend fun stopPlayback() {
         appStateController.markStopped()
+        onStopWebView?.invoke()
     }
 
     override suspend fun handleCommand(command: PlaybackCommand) {

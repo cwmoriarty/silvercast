@@ -1,6 +1,8 @@
 package com.cwmoriarty.silvercast
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -8,6 +10,8 @@ import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
@@ -34,15 +38,20 @@ import com.cwmoriarty.silvercast.ui.NowPlayingScreen
 import com.cwmoriarty.silvercast.ui.SettingsSheet
 import com.cwmoriarty.silvercast.ui.YouTubeWebViewScreen
 import com.cwmoriarty.silvercast.ui.theme.SilvercastTheme
+import com.cwmoriarty.silvercast.youtube.YouTubeProtocolEngine
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
     private var overlayPermissionGranted by mutableStateOf(false)
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* Receiver notification fallback uses system state dynamically */ }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureDisplayWindow()
+        requestNotificationsIfNeeded()
         ReceiverForegroundService.start(this)
         overlayPermissionGranted = Settings.canDrawOverlays(this)
 
@@ -97,8 +106,12 @@ class MainActivity : ComponentActivity() {
                         DisplaySurface.YOUTUBE_WEBVIEW -> {
                             val web = playbackState as? PlaybackState.WebSessionPlaying
                             if (web != null) {
+                                val ytEngine = app.playbackCoordinator.registeredProtocols()
+                                    .filterIsInstance<YouTubeProtocolEngine>()
+                                    .firstOrNull()
                                 YouTubeWebViewScreen(
                                     state = web,
+                                    onBindStopHook = { hook -> ytEngine?.onStopWebView = hook },
                                     onStop = {
                                         scope.launch {
                                             app.playbackCoordinator.dispatchCommand(PlaybackCommand.Stop)
@@ -141,6 +154,18 @@ class MainActivity : ComponentActivity() {
         controller.hide(WindowInsetsCompat.Type.systemBars())
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    }
+
+    private fun requestNotificationsIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
     }
 
     private fun openOverlayPermissionSettings() {

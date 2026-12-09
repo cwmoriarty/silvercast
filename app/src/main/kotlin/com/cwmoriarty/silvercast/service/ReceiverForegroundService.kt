@@ -35,10 +35,14 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class ReceiverForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val syncMutex = Mutex()
     private var multicastLock: WifiManager.MulticastLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -91,13 +95,15 @@ class ReceiverForegroundService : Service() {
     private fun registerProtocolEngines(app: SilvercastApplication) {
         val existingIds = app.playbackCoordinator.registeredProtocols().map { it.id }.toSet()
         if (ProtocolId.DLNA !in existingIds) {
-            app.playbackCoordinator.register(
-                DlnaProtocolEngine(
-                    coordinator = app.playbackCoordinator,
-                    playerBridge = app.media3PlayerController,
-                    hostAddressProvider = { resolveLocalIpv4Address() }
-                )
+            val dlnaEngine = DlnaProtocolEngine(
+                coordinator = app.playbackCoordinator,
+                playerBridge = app.media3PlayerController,
+                hostAddressProvider = { resolveLocalIpv4Address() }
             )
+            app.media3PlayerController.onPlaybackEnded = {
+                serviceScope.launch { dlnaEngine.onPlaybackEnded() }
+            }
+            app.playbackCoordinator.register(dlnaEngine)
         }
         if (ProtocolId.YOUTUBE !in existingIds) {
             app.playbackCoordinator.register(
@@ -111,26 +117,35 @@ class ReceiverForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val notification = buildForegroundNotification("Ready for casts")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (_: Exception) {
+            // Android 15 may throw ForegroundServiceStartNotAllowedException on background/boot start.
+            postIncomingCastNotification("Tap to start listening for casts")
+            stopSelf()
+            return START_NOT_STICKY
         }
         return START_STICKY
     }
 
     override fun onDestroy() {
         val app = application as SilvercastApplication
-        serviceScope.launch {
-            app.playbackCoordinator.registeredProtocols().forEach {
-                runCatching { it.stop() }
+        unregisterNetworkCallback()
+        runBlocking(Dispatchers.IO) {
+            syncMutex.withLock {
+                app.playbackCoordinator.registeredProtocols().forEach {
+                    runCatching { it.stop() }
+                }
             }
         }
-        unregisterNetworkCallback()
         releaseNetworkLocks()
         serviceScope.cancel()
         super.onDestroy()
@@ -141,7 +156,7 @@ class ReceiverForegroundService : Service() {
     private suspend fun syncProtocols(
         protocols: List<ReceiverProtocol>,
         settings: SilvercastSettings
-    ) {
+    ) = syncMutex.withLock {
         protocols.forEach { protocol ->
             val enabled = when (protocol.id) {
                 ProtocolId.DLNA -> settings.dlnaEnabled
@@ -188,7 +203,7 @@ class ReceiverForegroundService : Service() {
         }
         networkCallback = callback
         val request = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .build()
         runCatching { cm.registerNetworkCallback(request, callback) }
     }
@@ -269,7 +284,6 @@ class ReceiverForegroundService : Service() {
             .setContentTitle("Now Casting")
             .setContentText(title)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setFullScreenIntent(pi, true)
             .setContentIntent(pi)
             .setAutoCancel(true)
             .build()

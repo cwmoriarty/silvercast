@@ -6,6 +6,8 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import com.cwmoriarty.silvercast.MainActivity
 import com.cwmoriarty.silvercast.SilvercastApplication
@@ -29,10 +31,15 @@ class BootCompletedReceiver : BroadcastReceiver() {
             try {
                 val settings = app.settingsRepository.settings.first()
                 if (!settings.startOnBoot) return@launch
+                val canStartMediaFgs = Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM ||
+                    Settings.canDrawOverlays(context.applicationContext)
+                if (!canStartMediaFgs) {
+                    postBootReadyNotification(context.applicationContext)
+                    return@launch
+                }
                 try {
                     ReceiverForegroundService.start(context.applicationContext)
                 } catch (_: Exception) {
-                    // Android 15 restricts starting mediaPlayback FGS directly from BOOT_COMPLETED.
                     postBootReadyNotification(context.applicationContext)
                 }
             } finally {

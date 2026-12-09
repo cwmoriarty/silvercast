@@ -35,7 +35,7 @@ When creating the app listing for `com.cwmoriarty.silvercast`:
 - **App listing metadata:** Ready in `fastlane/metadata/android/en-US/` (`title.txt`, `short_description.txt`, `full_description.txt`, `changelogs/1.txt`).
 - **Privacy policy URL:** `https://github.com/cwmoriarty/silvercast/blob/main/docs/PRIVACY_POLICY.md`
 - **Foreground service declaration (`FOREGROUND_SERVICE_MEDIA_PLAYBACK`):** Declare media playback receiver (audio/video casting on local Wi-Fi).
-- **Special access (`SYSTEM_ALERT_WINDOW` / `USE_FULL_SCREEN_INTENT`):** Optional user-granted permission used only to bring incoming casts to the foreground on dedicated smart displays; the app works without it via standard notifications.
+- **Special access (`SYSTEM_ALERT_WINDOW`):** Optional user-granted permission used only to bring incoming casts to the foreground on dedicated smart displays; the app works without it via standard notifications.
 - **Data safety:** No data collected, no data shared.
 - **Target API:** `targetSdk = 35` (Android 15), `minSdk = 28` (Android 9).
 - **Devices:** Enable Phones, Tablets, and Android TV in the Play Console device catalog.

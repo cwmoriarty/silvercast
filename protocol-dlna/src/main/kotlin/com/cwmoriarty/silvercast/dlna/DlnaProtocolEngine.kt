@@ -14,6 +14,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 interface DlnaMediaPlayerBridge {
     fun loadAndPlay(url: String, isVideo: Boolean)
@@ -38,6 +40,7 @@ class DlnaProtocolEngine(
     private val _status = MutableStateFlow(ProtocolStatus.STOPPED)
     override val status: StateFlow<ProtocolStatus> = _status.asStateFlow()
 
+    private val lifecycleMutex = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var deviceName: String = "Silvercast"
     private var currentUri: String = ""
@@ -47,7 +50,7 @@ class DlnaProtocolEngine(
     private var muted: Boolean = false
     private var transportState: String = "STOPPED"
 
-    private val soapHandler = DlnaSoapHandler(object : DlnaCallbacks {
+    internal val soapHandler = DlnaSoapHandler(object : DlnaCallbacks {
         override suspend fun onSetUri(uri: String, metadataXml: String?) {
             currentUri = uri
             val parsed = DidlMetadataParser.parse(metadataXml, uri)
@@ -58,8 +61,8 @@ class DlnaProtocolEngine(
 
         override suspend fun onPlay() {
             if (currentUri.isBlank()) return
+            val resuming = transportState == "PAUSED_PLAYBACK"
             transportState = "PLAYING"
-            playerBridge.loadAndPlay(currentUri, currentIsVideo)
             val newState = if (currentIsVideo) {
                 PlaybackState.VideoPlaying(
                     protocol = ProtocolId.DLNA,
@@ -79,7 +82,13 @@ class DlnaProtocolEngine(
                     mediaUrl = currentUri
                 )
             }
+            // Stop any prior active protocol BEFORE starting ExoPlayer to prevent dual playback.
             coordinator.requestTakeover(ProtocolId.DLNA, newState)
+            if (resuming) {
+                playerBridge.play()
+            } else {
+                playerBridge.loadAndPlay(currentUri, currentIsVideo)
+            }
         }
 
         override suspend fun onPause() {
@@ -146,22 +155,33 @@ class DlnaProtocolEngine(
         locationUrlProvider = { "http://${hostAddressProvider()}:$port/description.xml" }
     )
 
+    suspend fun onPlaybackEnded() {
+        transportState = "STOPPED"
+        coordinator.clearIfActive(ProtocolId.DLNA)
+    }
+
     override suspend fun start(deviceName: String) {
-        this.deviceName = deviceName
-        _status.value = ProtocolStatus.STARTING
-        try {
-            httpServer.start()
-            ssdpResponder.start(scope)
-            _status.value = ProtocolStatus.RUNNING
-        } catch (_: Exception) {
-            _status.value = ProtocolStatus.ERROR
+        lifecycleMutex.withLock {
+            this.deviceName = deviceName
+            _status.value = ProtocolStatus.STARTING
+            try {
+                httpServer.start()
+                ssdpResponder.start(scope)
+                _status.value = ProtocolStatus.RUNNING
+            } catch (_: Exception) {
+                ssdpResponder.stop()
+                httpServer.stop()
+                _status.value = ProtocolStatus.ERROR
+            }
         }
     }
 
     override suspend fun stop() {
-        ssdpResponder.stop()
-        httpServer.stop()
-        _status.value = ProtocolStatus.STOPPED
+        lifecycleMutex.withLock {
+            ssdpResponder.stop()
+            httpServer.stop()
+            _status.value = ProtocolStatus.STOPPED
+        }
     }
 
     override suspend fun stopPlayback() {
@@ -197,7 +217,14 @@ class DlnaProtocolEngine(
             is PlaybackCommand.SeekTo -> playerBridge.seekTo(command.positionMs)
             is PlaybackCommand.SetVolume -> {
                 currentVolume = command.volume.coerceIn(0f, 1f)
-                playerBridge.setVolume(currentVolume)
+                if (!muted) playerBridge.setVolume(currentVolume)
+                coordinator.updateState(ProtocolId.DLNA) { state ->
+                    when (state) {
+                        is PlaybackState.AudioPlaying -> state.copy(volume = currentVolume)
+                        is PlaybackState.VideoPlaying -> state.copy(volume = currentVolume)
+                        else -> state
+                    }
+                }
             }
             PlaybackCommand.Next, PlaybackCommand.Previous -> Unit
         }
