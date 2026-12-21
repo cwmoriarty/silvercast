@@ -40,18 +40,30 @@ class DlnaHttpServer(
                     call.respondText(CONNECTION_MANAGER_SCPD_XML, ContentType.Text.Xml)
                 }
                 post("/avtransport/control") {
+                    if ((call.request.headers["Content-Length"]?.toLongOrNull() ?: 0L) > MAX_SOAP_BYTES) {
+                        call.respondText("Payload too large", ContentType.Text.Plain, HttpStatusCode.PayloadTooLarge)
+                        return@post
+                    }
                     val action = call.request.headers["SOAPACTION"].orEmpty()
                     val body = call.receiveText()
                     val resp = soapHandler.handle("/avtransport/control", action, body)
                     call.respondText(resp.body, ContentType.Text.Xml, HttpStatusCode.fromValue(resp.statusCode))
                 }
                 post("/renderingcontrol/control") {
+                    if ((call.request.headers["Content-Length"]?.toLongOrNull() ?: 0L) > MAX_SOAP_BYTES) {
+                        call.respondText("Payload too large", ContentType.Text.Plain, HttpStatusCode.PayloadTooLarge)
+                        return@post
+                    }
                     val action = call.request.headers["SOAPACTION"].orEmpty()
                     val body = call.receiveText()
                     val resp = soapHandler.handle("/renderingcontrol/control", action, body)
                     call.respondText(resp.body, ContentType.Text.Xml, HttpStatusCode.fromValue(resp.statusCode))
                 }
                 post("/connectionmanager/control") {
+                    if ((call.request.headers["Content-Length"]?.toLongOrNull() ?: 0L) > MAX_SOAP_BYTES) {
+                        call.respondText("Payload too large", ContentType.Text.Plain, HttpStatusCode.PayloadTooLarge)
+                        return@post
+                    }
                     val action = call.request.headers["SOAPACTION"].orEmpty()
                     val body = call.receiveText()
                     val resp = soapHandler.handle("/connectionmanager/control", action, body)
@@ -67,6 +79,8 @@ class DlnaHttpServer(
     }
 
     companion object {
+        private const val MAX_SOAP_BYTES = 65_536L
+
         fun buildDeviceDescriptionXml(friendlyName: String, udn: String): String {
             val escaped = friendlyName
                 .replace("&", "&amp;")
@@ -119,6 +133,7 @@ class DlnaHttpServer(
     <action><name>Seek</name></action>
     <action><name>GetTransportInfo</name></action>
     <action><name>GetPositionInfo</name></action>
+    <action><name>GetMediaInfo</name></action>
   </actionList>
   <serviceStateTable/>
 </scpd>"""

@@ -30,6 +30,11 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -160,9 +165,19 @@ fun NowPlayingScreen(
 
                 Spacer(modifier = Modifier.height(24.dp))
 
+                var isDraggingVolume by remember { mutableStateOf(false) }
+                var dragVolume by remember(state.volume) { mutableFloatStateOf(state.volume) }
+
                 Slider(
-                    value = state.volume,
-                    onValueChange = { onCommand(PlaybackCommand.SetVolume(it)) },
+                    value = if (isDraggingVolume) dragVolume else state.volume,
+                    onValueChange = {
+                        isDraggingVolume = true
+                        dragVolume = it
+                    },
+                    onValueChangeFinished = {
+                        isDraggingVolume = false
+                        onCommand(PlaybackCommand.SetVolume(dragVolume))
+                    },
                     modifier = Modifier.fillMaxWidth(0.75f)
                 )
             }

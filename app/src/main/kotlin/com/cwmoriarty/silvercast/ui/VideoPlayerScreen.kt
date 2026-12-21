@@ -9,6 +9,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -52,6 +53,10 @@ fun Media3VideoScreen(
 ) {
     var showOverlay by remember { mutableStateOf(true) }
 
+    BackHandler {
+        onCommand(PlaybackCommand.Stop)
+    }
+
     LaunchedEffect(showOverlay) {
         if (showOverlay) {
             delay(4_000L)
@@ -70,6 +75,8 @@ fun Media3VideoScreen(
                 PlayerView(ctx).apply {
                     this.player = player
                     useController = false
+                    isClickable = false
+                    isFocusable = false
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
@@ -130,6 +137,8 @@ fun YouTubeWebViewScreen(
     onStop: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    BackHandler(onBack = onStop)
+
     Box(
         modifier = modifier
             .fillMaxSize()

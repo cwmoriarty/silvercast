@@ -14,7 +14,7 @@ class DialSsdpResponder(
     private val udn: String,
     private val locationUrlProvider: () -> String
 ) {
-    private var socket: MulticastSocket? = null
+    @Volatile private var socket: MulticastSocket? = null
     private var listenJob: Job? = null
 
     fun start(scope: CoroutineScope) {
@@ -22,7 +22,6 @@ class DialSsdpResponder(
         val group = InetAddress.getByName(MULTICAST_ADDRESS)
         val ms = MulticastSocket(null).apply {
             reuseAddress = true
-            soTimeout = 1_500
             bind(InetSocketAddress(SSDP_PORT))
             @Suppress("DEPRECATION")
             joinGroup(group)
@@ -43,7 +42,7 @@ class DialSsdpResponder(
                         ms.send(reply)
                     }
                 } catch (_: Exception) {
-                    // Timeout or transient network error; loop continues while active.
+                    if (ms.isClosed) break
                 }
             }
         }

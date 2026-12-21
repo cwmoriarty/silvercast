@@ -29,8 +29,8 @@ class YouTubeProtocolEngine(
 
     private val lifecycleMutex = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var deviceName: String = "Silvercast"
-    private var currentVolume: Float = 0.8f
+    @Volatile private var deviceName: String = "Silvercast"
+    @Volatile private var currentVolume: Float = 0.8f
     @Volatile
     var onStopWebView: (() -> Unit)? = null
 
@@ -56,6 +56,10 @@ class YouTubeProtocolEngine(
     )
 
     fun isSessionRunning(): Boolean = appStateController.isRunning()
+
+    suspend fun openManualSession() {
+        handleIncomingDialLaunch(YouTubeLaunchParams())
+    }
 
     suspend fun handleIncomingDialLaunch(params: YouTubeLaunchParams) {
         appStateController.markRunning()

@@ -117,4 +117,20 @@ class DlnaSoapHandlerTest {
         assertEquals(500, resp.statusCode)
         assertTrue(resp.body.contains("<errorCode>401</errorCode>"))
     }
+
+    @Test
+    fun `GetMediaInfo returns current URI and duration`() = runTest {
+        val cb = FakeCallbacks()
+        cb.lastUri = "http://192.168.1.5/song.mp3?a=1&b=2"
+        val handler = DlnaSoapHandler(cb)
+
+        val resp = handler.handle(
+            "/avtransport/control",
+            "\"urn:schemas-upnp-org:service:AVTransport:1#GetMediaInfo\"",
+            "<GetMediaInfo/>"
+        )
+        assertEquals(200, resp.statusCode)
+        assertTrue(resp.body.contains("<CurrentURI>http://192.168.1.5/song.mp3?a=1&amp;b=2</CurrentURI>"))
+        assertTrue(resp.body.contains("<MediaDuration>00:03:00</MediaDuration>"))
+    }
 }

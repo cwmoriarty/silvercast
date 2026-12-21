@@ -14,7 +14,7 @@ class SsdpResponder(
     private val udn: String,
     private val locationUrlProvider: () -> String
 ) {
-    private var socket: MulticastSocket? = null
+    @Volatile private var socket: MulticastSocket? = null
     private var listenJob: Job? = null
 
     fun start(scope: CoroutineScope) {
@@ -22,7 +22,6 @@ class SsdpResponder(
         val group = InetAddress.getByName(MULTICAST_ADDRESS)
         val ms = MulticastSocket(null).apply {
             reuseAddress = true
-            soTimeout = 1_500
             bind(InetSocketAddress(SSDP_PORT))
             @Suppress("DEPRECATION")
             joinGroup(group)
@@ -31,7 +30,7 @@ class SsdpResponder(
 
         listenJob = scope.launch(Dispatchers.IO) {
             val buffer = ByteArray(4096)
-            sendNotifyAlive(ms, group)
+            sendNotify(ms, group, "ssdp:alive")
             while (isActive && !ms.isClosed) {
                 try {
                     val packet = DatagramPacket(buffer, buffer.size)
@@ -39,14 +38,21 @@ class SsdpResponder(
                     val message = String(packet.data, 0, packet.length, Charsets.UTF_8)
                     if (shouldRespond(message)) {
                         val st = extractHeader(message, "ST") ?: MEDIA_RENDERER_ST
-                        val target = if (st.equals("ssdp:all", ignoreCase = true)) MEDIA_RENDERER_ST else st
-                        val responseBytes = buildResponse(target, locationUrlProvider(), udn)
-                            .toByteArray(Charsets.UTF_8)
-                        val reply = DatagramPacket(responseBytes, responseBytes.size, packet.address, packet.port)
-                        ms.send(reply)
+                        val targets = if (st.equals("ssdp:all", ignoreCase = true)) {
+                            listOf("upnp:rootdevice", MEDIA_RENDERER_ST)
+                        } else {
+                            listOf(st)
+                        }
+                        val location = locationUrlProvider()
+                        targets.forEach { target ->
+                            val responseBytes = buildResponse(target, location, udn)
+                                .toByteArray(Charsets.UTF_8)
+                            val reply = DatagramPacket(responseBytes, responseBytes.size, packet.address, packet.port)
+                            ms.send(reply)
+                        }
                     }
                 } catch (_: Exception) {
-                    // Socket timeout or transient packet error; loop continues while active.
+                    if (ms.isClosed) break
                 }
             }
         }
@@ -60,6 +66,7 @@ class SsdpResponder(
         if (ms != null) {
             runCatching {
                 val group = InetAddress.getByName(MULTICAST_ADDRESS)
+                sendNotify(ms, group, "ssdp:byebye")
                 @Suppress("DEPRECATION")
                 ms.leaveGroup(group)
             }
@@ -67,17 +74,19 @@ class SsdpResponder(
         }
     }
 
-    private fun sendNotifyAlive(ms: MulticastSocket, group: InetAddress) {
+    private fun sendNotify(ms: MulticastSocket, group: InetAddress, nts: String) {
         val location = locationUrlProvider()
         SUPPORTED_TARGETS.forEach { nt ->
             val msg = buildString {
                 append("NOTIFY * HTTP/1.1\r\n")
                 append("HOST: $MULTICAST_ADDRESS:$SSDP_PORT\r\n")
-                append("CACHE-CONTROL: max-age=1800\r\n")
-                append("LOCATION: $location\r\n")
+                if (nts == "ssdp:alive") {
+                    append("CACHE-CONTROL: max-age=1800\r\n")
+                    append("LOCATION: $location\r\n")
+                    append("SERVER: Android/Silvercast UPnP/1.1 Silvercast/1.0\r\n")
+                }
                 append("NT: $nt\r\n")
-                append("NTS: ssdp:alive\r\n")
-                append("SERVER: Android/Silvercast UPnP/1.1 Silvercast/1.0\r\n")
+                append("NTS: $nts\r\n")
                 append("USN: $udn::$nt\r\n\r\n")
             }
             val bytes = msg.toByteArray(Charsets.UTF_8)

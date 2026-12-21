@@ -42,13 +42,13 @@ class DlnaProtocolEngine(
 
     private val lifecycleMutex = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var deviceName: String = "Silvercast"
-    private var currentUri: String = ""
-    private var currentMetadata: MediaMetadata = MediaMetadata("DLNA Media")
-    private var currentIsVideo: Boolean = false
-    private var currentVolume: Float = 0.8f
-    private var muted: Boolean = false
-    private var transportState: String = "STOPPED"
+    @Volatile private var deviceName: String = "Silvercast"
+    @Volatile private var currentUri: String = ""
+    @Volatile private var currentMetadata: MediaMetadata = MediaMetadata("DLNA Media")
+    @Volatile private var currentIsVideo: Boolean = false
+    @Volatile private var currentVolume: Float = 0.8f
+    @Volatile private var muted: Boolean = false
+    @Volatile private var transportState: String = "STOPPED"
 
     internal val soapHandler = DlnaSoapHandler(object : DlnaCallbacks {
         override suspend fun onSetUri(uri: String, metadataXml: String?) {

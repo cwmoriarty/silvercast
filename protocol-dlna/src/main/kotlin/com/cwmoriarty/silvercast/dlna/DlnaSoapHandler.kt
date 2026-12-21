@@ -1,6 +1,7 @@
 package com.cwmoriarty.silvercast.dlna
 
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 interface DlnaCallbacks {
     suspend fun onSetUri(uri: String, metadataXml: String?)
@@ -66,6 +67,16 @@ class DlnaSoapHandler(private val callbacks: DlnaCallbacks) {
                     "<RelCount>0</RelCount><AbsCount>0</AbsCount>"
                 okResponse(AV_TRANSPORT_NS, "GetPositionInfoResponse", inner)
             }
+            "GetMediaInfo" -> {
+                val duration = formatDuration(callbacks.getDurationMs())
+                val uri = escapeXml(callbacks.getCurrentUri())
+                val inner = "<NrTracks>1</NrTracks><MediaDuration>$duration</MediaDuration>" +
+                    "<CurrentURI>$uri</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>" +
+                    "<NextURI></NextURI><NextURIMetaData></NextURIMetaData>" +
+                    "<PlayMedium>NETWORK</PlayMedium><RecordMedium>NOT_IMPLEMENTED</RecordMedium>" +
+                    "<WriteStatus>NOT_IMPLEMENTED</WriteStatus>"
+                okResponse(AV_TRANSPORT_NS, "GetMediaInfoResponse", inner)
+            }
             "SetVolume" -> {
                 val desired = extractElement(body, "DesiredVolume")?.toIntOrNull() ?: 50
                 callbacks.onSetVolume((desired.coerceIn(0, 100)) / 100f)
@@ -129,7 +140,12 @@ class DlnaSoapHandler(private val callbacks: DlnaCallbacks) {
     }
 
     private fun extractElement(xml: String, tagName: String): String? {
-        val regex = Regex("<(?:[a-zA-Z0-9_-]+:)?${Regex.escape(tagName)}(?:\\s[^>]*)?>(.*?)</(?:[a-zA-Z0-9_-]+:)?${Regex.escape(tagName)}>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        val regex = elementRegexCache.computeIfAbsent(tagName) { tag ->
+            Regex(
+                "<(?:[a-zA-Z0-9_-]+:)?${Regex.escape(tag)}(?:\\s[^>]*)?>(.*?)</(?:[a-zA-Z0-9_-]+:)?${Regex.escape(tag)}>",
+                setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+            )
+        }
         return regex.find(xml)?.groupValues?.getOrNull(1)
     }
 
@@ -168,6 +184,7 @@ class DlnaSoapHandler(private val callbacks: DlnaCallbacks) {
     }
 
     companion object {
+        private val elementRegexCache = ConcurrentHashMap<String, Regex>()
         const val AV_TRANSPORT_NS = "urn:schemas-upnp-org:service:AVTransport:1"
         const val RENDERING_CONTROL_NS = "urn:schemas-upnp-org:service:RenderingControl:1"
         const val CONNECTION_MANAGER_NS = "urn:schemas-upnp-org:service:ConnectionManager:1"

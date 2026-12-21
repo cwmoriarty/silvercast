@@ -104,8 +104,8 @@ class DialAppStateController(
     suspend fun handleLaunchPost(body: String): Int {
         if (!YouTubeLaunchParams.isValidPayload(body)) return 400
         val params = YouTubeLaunchParams.parse(body)
-        running.set(true)
         onLaunch(params)
+        running.set(true)
         return 201
     }
 
@@ -140,6 +140,11 @@ class DialHttpServer(
                     call.respondText(appStateController.renderAppXml(), ContentType.Text.Xml)
                 }
                 post("/apps/YouTube") {
+                    val contentLength = call.request.headers["Content-Length"]?.toLongOrNull() ?: 0L
+                    if (contentLength > 8192L) {
+                        call.respond(HttpStatusCode.PayloadTooLarge, "DIAL payload too large")
+                        return@post
+                    }
                     val body = call.receiveText()
                     val code = appStateController.handleLaunchPost(body)
                     if (code == 201) {

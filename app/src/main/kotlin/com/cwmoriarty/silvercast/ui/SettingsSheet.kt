@@ -1,6 +1,9 @@
 package com.cwmoriarty.silvercast.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,6 +23,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -32,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cwmoriarty.silvercast.settings.SilvercastSettings
@@ -42,10 +47,14 @@ fun SettingsSheet(
     hasOverlayPermission: Boolean,
     onUpdateSettings: ((SilvercastSettings) -> SilvercastSettings) -> Unit,
     onRequestOverlayPermission: () -> Unit,
+    onOpenYouTubeTv: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    BackHandler(onBack = onDismiss)
     var nameDraft by remember(settings.deviceName) { mutableStateOf(settings.deviceName) }
+    val normalizedDraft = nameDraft.trim().ifBlank { "Silvercast" }
+    val hasPendingNameChange = normalizedDraft != settings.deviceName
 
     Surface(
         modifier = modifier
@@ -100,16 +109,36 @@ fun SettingsSheet(
                 }
             }
 
-            OutlinedTextField(
-                value = nameDraft,
-                onValueChange = {
-                    nameDraft = it
-                    onUpdateSettings { current -> current.copy(deviceName = it) }
-                },
-                label = { Text("Device cast name") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = nameDraft,
+                    onValueChange = { nameDraft = it },
+                    label = { Text("Device cast name") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            if (hasPendingNameChange) {
+                                onUpdateSettings { current -> current.copy(deviceName = normalizedDraft) }
+                            }
+                        }
+                    ),
+                    modifier = Modifier.weight(1f)
+                )
+                if (hasPendingNameChange) {
+                    Button(
+                        onClick = {
+                            onUpdateSettings { current -> current.copy(deviceName = normalizedDraft) }
+                        }
+                    ) {
+                        Text("Save")
+                    }
+                }
+            }
 
             HorizontalDivider()
 
@@ -136,6 +165,18 @@ fun SettingsSheet(
                     onUpdateSettings { it.copy(youtubeEnabled = enabled) }
                 }
             )
+
+            if (settings.youtubeEnabled) {
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onOpenYouTubeTv()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Open YouTube TV (TV code / sign-in)")
+                }
+            }
 
             SettingToggleRow(
                 title = "AirPlay / AirPlay 2",

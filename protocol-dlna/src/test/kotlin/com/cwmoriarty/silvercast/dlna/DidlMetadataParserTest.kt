@@ -55,4 +55,23 @@ class DidlMetadataParserTest {
         assertEquals("vacation", videoFallback.metadata.title)
         assertEquals(true, videoFallback.isVideo)
     }
+
+    @Test
+    fun `decodes numeric XML entities, CDATA sections, and infers video from res protocolInfo`() {
+        val xml = """
+            <DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">
+              <item id="2" parentID="0" restricted="1">
+                <dc:title><![CDATA[Don&#39;t Stop &amp; Go &#x27;26]]></dc:title>
+                <upnp:artist>Queen&#39;s Band</upnp:artist>
+                <res protocolInfo="http-get:*:video/mp4:*">http://192.168.1.10:32400/library/parts/123</res>
+              </item>
+            </DIDL-Lite>
+        """.trimIndent()
+
+        val result = DidlMetadataParser.parse(xml, "http://192.168.1.10:32400/library/parts/123")
+
+        assertEquals("Don't Stop & Go '26", result.metadata.title)
+        assertEquals("Queen's Band", result.metadata.artist)
+        assertEquals(true, result.isVideo)
+    }
 }

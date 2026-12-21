@@ -20,6 +20,16 @@ class Media3PlayerController(context: Context) : DlnaMediaPlayerBridge {
     @Volatile
     var onPlaybackEnded: (() -> Unit)? = null
 
+    private val positionTicker = object : Runnable {
+        override fun run() {
+            if (player.isPlaying) {
+                cachedPositionMs.set(player.currentPosition.coerceAtLeast(0L))
+                cachedDurationMs.set(player.duration.coerceAtLeast(0L))
+                mainHandler.postDelayed(this, 1_000L)
+            }
+        }
+    }
+
     val player: ExoPlayer = ExoPlayer.Builder(context.applicationContext)
         .setAudioAttributes(
             AudioAttributes.Builder()
@@ -34,15 +44,24 @@ class Media3PlayerController(context: Context) : DlnaMediaPlayerBridge {
     init {
         mainHandler.post {
             player.addListener(object : Player.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    mainHandler.removeCallbacks(positionTicker)
+                    if (isPlaying) {
+                        mainHandler.post(positionTicker)
+                    }
+                }
+
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     cachedDurationMs.set(player.duration.coerceAtLeast(0L))
                     cachedPositionMs.set(player.currentPosition.coerceAtLeast(0L))
                     if (playbackState == Player.STATE_ENDED) {
+                        mainHandler.removeCallbacks(positionTicker)
                         onPlaybackEnded?.invoke()
                     }
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
+                    mainHandler.removeCallbacks(positionTicker)
                     onPlaybackEnded?.invoke()
                 }
             })
@@ -67,6 +86,7 @@ class Media3PlayerController(context: Context) : DlnaMediaPlayerBridge {
 
     override fun stop() {
         mainHandler.post {
+            mainHandler.removeCallbacks(positionTicker)
             player.stop()
             player.clearMediaItems()
             cachedPositionMs.set(0L)
@@ -106,6 +126,9 @@ class Media3PlayerController(context: Context) : DlnaMediaPlayerBridge {
     }
 
     fun release() {
-        mainHandler.post { player.release() }
+        mainHandler.post {
+            mainHandler.removeCallbacks(positionTicker)
+            player.release()
+        }
     }
 }

@@ -77,6 +77,7 @@ class MainActivity : ComponentActivity() {
                         DisplaySurface.AMBIENT_CLOCK -> AmbientClockScreen(
                             deviceName = settings.deviceName,
                             activeProtocols = DisplayStateMapper.activeProtocolLabels(settings),
+                            idleDimSeconds = settings.idleDimSeconds,
                             onOpenSettings = { showSettings = true }
                         )
                         DisplaySurface.NOW_PLAYING -> {
@@ -106,9 +107,11 @@ class MainActivity : ComponentActivity() {
                         DisplaySurface.YOUTUBE_WEBVIEW -> {
                             val web = playbackState as? PlaybackState.WebSessionPlaying
                             if (web != null) {
-                                val ytEngine = app.playbackCoordinator.registeredProtocols()
-                                    .filterIsInstance<YouTubeProtocolEngine>()
-                                    .firstOrNull()
+                                val ytEngine = remember(app) {
+                                    app.playbackCoordinator.registeredProtocols()
+                                        .filterIsInstance<YouTubeProtocolEngine>()
+                                        .firstOrNull()
+                                }
                                 YouTubeWebViewScreen(
                                     state = web,
                                     onBindStopHook = { hook -> ytEngine?.onStopWebView = hook },
@@ -130,6 +133,12 @@ class MainActivity : ComponentActivity() {
                                 scope.launch { app.settingsRepository.update(block) }
                             },
                             onRequestOverlayPermission = { openOverlayPermissionSettings() },
+                            onOpenYouTubeTv = {
+                                val ytEngine = app.playbackCoordinator.registeredProtocols()
+                                    .filterIsInstance<YouTubeProtocolEngine>()
+                                    .firstOrNull()
+                                scope.launch { ytEngine?.openManualSession() }
+                            },
                             onDismiss = { showSettings = false },
                             modifier = Modifier.align(Alignment.CenterEnd)
                         )

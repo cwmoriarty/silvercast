@@ -65,8 +65,14 @@ class ReceiverForegroundService : Service() {
 
         serviceScope.launch {
             app.settingsRepository.settings.distinctUntilChanged().collect { settings ->
+                val previous = lastSettings
                 lastSettings = settings
-                syncProtocols(app.playbackCoordinator.registeredProtocols(), settings)
+                syncProtocols(
+                    app = app,
+                    previous = previous,
+                    settings = settings,
+                    forceRestart = false
+                )
             }
         }
 
@@ -154,17 +160,21 @@ class ReceiverForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private suspend fun syncProtocols(
-        protocols: List<ReceiverProtocol>,
-        settings: SilvercastSettings
+        app: SilvercastApplication,
+        previous: SilvercastSettings?,
+        settings: SilvercastSettings,
+        forceRestart: Boolean
     ) = syncMutex.withLock {
-        protocols.forEach { protocol ->
-            val enabled = when (protocol.id) {
-                ProtocolId.DLNA -> settings.dlnaEnabled
-                ProtocolId.YOUTUBE -> settings.youtubeEnabled
-                ProtocolId.AIRPLAY -> settings.airplayEnabled
-                ProtocolId.SPOTIFY -> settings.spotifyEnabled
+        app.playbackCoordinator.registeredProtocols().forEach { protocol ->
+            if (!ProtocolSyncPolicy.shouldRestartProtocol(protocol.id, previous, settings, forceRestart)) {
+                return@forEach
             }
+            val enabled = ProtocolSyncPolicy.isEnabled(protocol.id, settings)
             runCatching {
+                if (!enabled) {
+                    protocol.stopPlayback()
+                    app.playbackCoordinator.clearIfActive(protocol.id)
+                }
                 protocol.stop()
                 if (enabled) {
                     protocol.start(settings.deviceName)
@@ -197,7 +207,7 @@ class ReceiverForegroundService : Service() {
             override fun onAvailable(network: Network) {
                 val current = lastSettings ?: return
                 serviceScope.launch {
-                    syncProtocols(app.playbackCoordinator.registeredProtocols(), current)
+                    syncProtocols(app = app, previous = current, settings = current, forceRestart = true)
                 }
             }
         }
@@ -309,11 +319,20 @@ class ReceiverForegroundService : Service() {
 
         fun resolveLocalIpv4Address(): String {
             return runCatching {
-                NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+                val candidates = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
                     .filter { it.isUp && !it.isLoopback }
-                    .flatMap { it.inetAddresses.toList() }
-                    .firstOrNull { it is Inet4Address && !it.isLoopbackAddress }
-                    ?.hostAddress
+                    .flatMap { iface ->
+                        iface.inetAddresses.toList()
+                            .filterIsInstance<Inet4Address>()
+                            .filter { !it.isLoopbackAddress && !it.hostAddress.isNullOrBlank() }
+                            .map { addr ->
+                                NetworkInterfaceCandidate(
+                                    interfaceName = iface.name.orEmpty(),
+                                    ipv4Address = addr.hostAddress.orEmpty()
+                                )
+                            }
+                    }
+                NetworkAddressSelector.selectPreferredIpv4(candidates)
             }.getOrNull() ?: "127.0.0.1"
         }
     }

@@ -64,4 +64,21 @@ class DialHttpServerTest {
         assertEquals(1, stops)
         assertTrue(controller.renderAppXml().contains("<state>stopped</state>"))
     }
+
+    @Test
+    fun `failed launch callback does not leave DIAL state stuck in running`() = runTest {
+        val controller = DialAppStateController(
+            onLaunch = { throw IllegalStateException("launch failed") },
+            onStop = {}
+        )
+
+        var threw = false
+        try {
+            controller.handleLaunchPost("v=test123")
+        } catch (_: IllegalStateException) {
+            threw = true
+        }
+        assertTrue(threw)
+        assertFalse(controller.isRunning())
+    }
 }
