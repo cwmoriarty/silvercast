@@ -8,6 +8,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import com.cwmoriarty.silvercast.dlna.DlnaMediaPlayerBridge
 import java.util.concurrent.atomic.AtomicLong
@@ -30,7 +31,20 @@ class Media3PlayerController(context: Context) : DlnaMediaPlayerBridge {
         }
     }
 
+    // Low-latency LAN buffer profile: starts playback in ~250ms (vs 2,500ms default)
+    // and caps RAM buffering at 15s for 1.5GB Echo Show 8 hardware.
+    private val loadControl = DefaultLoadControl.Builder()
+        .setBufferDurationsMs(
+            /* minBufferMs = */ 5_000,
+            /* maxBufferMs = */ 15_000,
+            /* bufferForPlaybackMs = */ 250,
+            /* bufferForPlaybackAfterRebufferMs = */ 500
+        )
+        .setPrioritizeTimeOverSizeThresholds(true)
+        .build()
+
     val player: ExoPlayer = ExoPlayer.Builder(context.applicationContext)
+        .setLoadControl(loadControl)
         .setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)

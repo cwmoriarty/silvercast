@@ -140,6 +140,16 @@ class DlnaSoapHandler(private val callbacks: DlnaCallbacks) {
     }
 
     private fun extractElement(xml: String, tagName: String): String? {
+        // Fast path for standard un-prefixed tags like <CurrentURI>...</CurrentURI>
+        val openToken = "<$tagName>"
+        val start = xml.indexOf(openToken)
+        if (start >= 0) {
+            val contentStart = start + openToken.length
+            val end = xml.indexOf("</$tagName>", contentStart)
+            if (end >= contentStart) {
+                return xml.substring(contentStart, end)
+            }
+        }
         val regex = elementRegexCache.computeIfAbsent(tagName) { tag ->
             Regex(
                 "<(?:[a-zA-Z0-9_-]+:)?${Regex.escape(tag)}(?:\\s[^>]*)?>(.*?)</(?:[a-zA-Z0-9_-]+:)?${Regex.escape(tag)}>",

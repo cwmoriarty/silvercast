@@ -30,9 +30,10 @@ class DialSsdpResponder(
 
         listenJob = scope.launch(Dispatchers.IO) {
             val buffer = ByteArray(4096)
+            val packet = DatagramPacket(buffer, buffer.size)
             while (isActive && !ms.isClosed) {
                 try {
-                    val packet = DatagramPacket(buffer, buffer.size)
+                    packet.length = buffer.size
                     ms.receive(packet)
                     val message = String(packet.data, 0, packet.length, Charsets.UTF_8)
                     if (shouldRespond(message)) {

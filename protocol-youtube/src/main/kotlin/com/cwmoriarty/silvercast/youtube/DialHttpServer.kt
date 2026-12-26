@@ -1,19 +1,7 @@
 package com.cwmoriarty.silvercast.youtube
 
-import io.ktor.http.ContentType
-import io.ktor.http.HttpStatusCode
-import io.ktor.server.cio.CIO
-import io.ktor.server.cio.CIOApplicationEngine
-import io.ktor.server.engine.EmbeddedServer
-import io.ktor.server.engine.embeddedServer
-import io.ktor.server.request.receiveText
-import io.ktor.server.response.header
-import io.ktor.server.response.respond
-import io.ktor.server.response.respondText
-import io.ktor.server.routing.delete
-import io.ktor.server.routing.get
-import io.ktor.server.routing.post
-import io.ktor.server.routing.routing
+import com.cwmoriarty.silvercast.core.HttpResponse
+import com.cwmoriarty.silvercast.core.LightweightHttpServer
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -122,53 +110,65 @@ class DialHttpServer(
     private val deviceNameProvider: () -> String,
     private val appStateController: DialAppStateController
 ) {
-    private var server: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>? = null
+    private var server: LightweightHttpServer? = null
+    @Volatile private var cachedName: String? = null
+    @Volatile private var cachedDescXml: String = ""
 
     fun start() {
         stop()
-        server = embeddedServer(CIO, port = port) {
-            routing {
-                get("/ssdp/device-desc.xml") {
+        server = LightweightHttpServer(port = port, maxBodyBytes = MAX_DIAL_BYTES) { req ->
+            when {
+                req.method == "GET" && req.path == "/ssdp/device-desc.xml" -> {
                     val appUrl = "http://${hostAddressProvider()}:$port/apps/"
-                    call.response.header("Application-URL", appUrl)
-                    call.respondText(
-                        buildDeviceDescriptionXml(deviceNameProvider(), udn),
-                        ContentType.Text.Xml
+                    HttpResponse(
+                        statusCode = 200,
+                        contentType = XML_CONTENT_TYPE,
+                        body = getDeviceDescXml(),
+                        headers = mapOf("Application-URL" to appUrl)
                     )
                 }
-                get("/apps/YouTube") {
-                    call.respondText(appStateController.renderAppXml(), ContentType.Text.Xml)
+                req.method == "GET" && req.path == "/apps/YouTube" -> {
+                    HttpResponse(200, XML_CONTENT_TYPE, appStateController.renderAppXml())
                 }
-                post("/apps/YouTube") {
-                    val contentLength = call.request.headers["Content-Length"]?.toLongOrNull() ?: 0L
-                    if (contentLength > 8192L) {
-                        call.respond(HttpStatusCode.PayloadTooLarge, "DIAL payload too large")
-                        return@post
-                    }
-                    val body = call.receiveText()
-                    val code = appStateController.handleLaunchPost(body)
+                req.method == "POST" && req.path == "/apps/YouTube" -> {
+                    val code = appStateController.handleLaunchPost(req.body)
                     if (code == 201) {
                         val runLocation = "http://${hostAddressProvider()}:$port/apps/YouTube/run"
-                        call.response.header("LOCATION", runLocation)
-                        call.respond(HttpStatusCode.Created)
+                        HttpResponse(
+                            statusCode = 201,
+                            headers = mapOf("LOCATION" to runLocation)
+                        )
                     } else {
-                        call.respond(HttpStatusCode.BadRequest, "Invalid DIAL launch payload")
+                        HttpResponse(400, body = "Invalid DIAL launch payload")
                     }
                 }
-                delete("/apps/YouTube/run") {
+                req.method == "DELETE" && req.path == "/apps/YouTube/run" -> {
                     appStateController.handleStopDelete()
-                    call.respond(HttpStatusCode.OK)
+                    HttpResponse(200)
                 }
+                else -> HttpResponse(404, body = "Not Found")
             }
-        }.start(wait = false)
+        }.also { it.start() }
     }
 
     fun stop() {
-        runCatching { server?.stop(250, 500) }
+        server?.stop()
         server = null
     }
 
+    private fun getDeviceDescXml(): String {
+        val currentName = deviceNameProvider()
+        if (cachedName != currentName) {
+            cachedDescXml = buildDeviceDescriptionXml(currentName, udn)
+            cachedName = currentName
+        }
+        return cachedDescXml
+    }
+
     companion object {
+        private const val MAX_DIAL_BYTES = 8192
+        private const val XML_CONTENT_TYPE = "text/xml; charset=utf-8"
+
         fun buildDeviceDescriptionXml(friendlyName: String, udn: String): String {
             val escaped = friendlyName
                 .replace("&", "&amp;")

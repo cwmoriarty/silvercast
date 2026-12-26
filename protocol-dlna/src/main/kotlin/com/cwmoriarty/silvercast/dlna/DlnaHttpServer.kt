@@ -1,16 +1,7 @@
 package com.cwmoriarty.silvercast.dlna
 
-import io.ktor.http.ContentType
-import io.ktor.http.HttpStatusCode
-import io.ktor.server.cio.CIO
-import io.ktor.server.cio.CIOApplicationEngine
-import io.ktor.server.engine.EmbeddedServer
-import io.ktor.server.engine.embeddedServer
-import io.ktor.server.request.receiveText
-import io.ktor.server.response.respondText
-import io.ktor.server.routing.get
-import io.ktor.server.routing.post
-import io.ktor.server.routing.routing
+import com.cwmoriarty.silvercast.core.HttpResponse
+import com.cwmoriarty.silvercast.core.LightweightHttpServer
 
 class DlnaHttpServer(
     private val port: Int,
@@ -18,68 +9,57 @@ class DlnaHttpServer(
     private val deviceNameProvider: () -> String,
     private val soapHandler: DlnaSoapHandler
 ) {
-    private var server: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>? = null
+    private var server: LightweightHttpServer? = null
+    @Volatile private var cachedName: String? = null
+    @Volatile private var cachedDescriptionXml: String = ""
 
     fun start() {
         stop()
-        server = embeddedServer(CIO, port = port) {
-            routing {
-                get("/description.xml") {
-                    call.respondText(
-                        buildDeviceDescriptionXml(deviceNameProvider(), udn),
-                        ContentType.Text.Xml
-                    )
+        server = LightweightHttpServer(port = port, maxBodyBytes = MAX_SOAP_BYTES) { req ->
+            when {
+                req.method == "GET" && req.path == "/description.xml" -> {
+                    HttpResponse(200, XML_CONTENT_TYPE, getDescriptionXml())
                 }
-                get("/avtransport/scpd.xml") {
-                    call.respondText(AV_TRANSPORT_SCPD_XML, ContentType.Text.Xml)
+                req.method == "GET" && req.path == "/avtransport/scpd.xml" -> {
+                    HttpResponse(200, XML_CONTENT_TYPE, AV_TRANSPORT_SCPD_XML)
                 }
-                get("/renderingcontrol/scpd.xml") {
-                    call.respondText(RENDERING_CONTROL_SCPD_XML, ContentType.Text.Xml)
+                req.method == "GET" && req.path == "/renderingcontrol/scpd.xml" -> {
+                    HttpResponse(200, XML_CONTENT_TYPE, RENDERING_CONTROL_SCPD_XML)
                 }
-                get("/connectionmanager/scpd.xml") {
-                    call.respondText(CONNECTION_MANAGER_SCPD_XML, ContentType.Text.Xml)
+                req.method == "GET" && req.path == "/connectionmanager/scpd.xml" -> {
+                    HttpResponse(200, XML_CONTENT_TYPE, CONNECTION_MANAGER_SCPD_XML)
                 }
-                post("/avtransport/control") {
-                    if ((call.request.headers["Content-Length"]?.toLongOrNull() ?: 0L) > MAX_SOAP_BYTES) {
-                        call.respondText("Payload too large", ContentType.Text.Plain, HttpStatusCode.PayloadTooLarge)
-                        return@post
-                    }
-                    val action = call.request.headers["SOAPACTION"].orEmpty()
-                    val body = call.receiveText()
-                    val resp = soapHandler.handle("/avtransport/control", action, body)
-                    call.respondText(resp.body, ContentType.Text.Xml, HttpStatusCode.fromValue(resp.statusCode))
+                req.method == "POST" && (
+                    req.path == "/avtransport/control" ||
+                        req.path == "/renderingcontrol/control" ||
+                        req.path == "/connectionmanager/control"
+                    ) -> {
+                    val action = req.header("SOAPACTION").orEmpty()
+                    val resp = soapHandler.handle(req.path, action, req.body)
+                    HttpResponse(resp.statusCode, XML_CONTENT_TYPE, resp.body)
                 }
-                post("/renderingcontrol/control") {
-                    if ((call.request.headers["Content-Length"]?.toLongOrNull() ?: 0L) > MAX_SOAP_BYTES) {
-                        call.respondText("Payload too large", ContentType.Text.Plain, HttpStatusCode.PayloadTooLarge)
-                        return@post
-                    }
-                    val action = call.request.headers["SOAPACTION"].orEmpty()
-                    val body = call.receiveText()
-                    val resp = soapHandler.handle("/renderingcontrol/control", action, body)
-                    call.respondText(resp.body, ContentType.Text.Xml, HttpStatusCode.fromValue(resp.statusCode))
-                }
-                post("/connectionmanager/control") {
-                    if ((call.request.headers["Content-Length"]?.toLongOrNull() ?: 0L) > MAX_SOAP_BYTES) {
-                        call.respondText("Payload too large", ContentType.Text.Plain, HttpStatusCode.PayloadTooLarge)
-                        return@post
-                    }
-                    val action = call.request.headers["SOAPACTION"].orEmpty()
-                    val body = call.receiveText()
-                    val resp = soapHandler.handle("/connectionmanager/control", action, body)
-                    call.respondText(resp.body, ContentType.Text.Xml, HttpStatusCode.fromValue(resp.statusCode))
-                }
+                else -> HttpResponse(404, body = "Not Found")
             }
-        }.start(wait = false)
+        }.also { it.start() }
     }
 
     fun stop() {
-        runCatching { server?.stop(250, 500) }
+        server?.stop()
         server = null
     }
 
+    private fun getDescriptionXml(): String {
+        val currentName = deviceNameProvider()
+        if (cachedName != currentName) {
+            cachedDescriptionXml = buildDeviceDescriptionXml(currentName, udn)
+            cachedName = currentName
+        }
+        return cachedDescriptionXml
+    }
+
     companion object {
-        private const val MAX_SOAP_BYTES = 65_536L
+        private const val MAX_SOAP_BYTES = 65_536
+        private const val XML_CONTENT_TYPE = "text/xml; charset=utf-8"
 
         fun buildDeviceDescriptionXml(friendlyName: String, udn: String): String {
             val escaped = friendlyName

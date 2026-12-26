@@ -7,6 +7,7 @@ import java.net.MulticastSocket
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -30,10 +31,17 @@ class SsdpResponder(
 
         listenJob = scope.launch(Dispatchers.IO) {
             val buffer = ByteArray(4096)
+            val packet = DatagramPacket(buffer, buffer.size)
             sendNotify(ms, group, "ssdp:alive")
+            launch {
+                delay(150L)
+                if (isActive && !ms.isClosed) {
+                    sendNotify(ms, group, "ssdp:alive")
+                }
+            }
             while (isActive && !ms.isClosed) {
                 try {
-                    val packet = DatagramPacket(buffer, buffer.size)
+                    packet.length = buffer.size
                     ms.receive(packet)
                     val message = String(packet.data, 0, packet.length, Charsets.UTF_8)
                     if (shouldRespond(message)) {

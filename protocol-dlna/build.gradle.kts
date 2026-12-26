@@ -18,8 +18,6 @@ kotlin {
 dependencies {
     implementation(project(":core-playback"))
     implementation(libs.kotlinx.coroutines.core)
-    implementation(libs.ktor.server.core)
-    implementation(libs.ktor.server.cio)
 
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.kotlinx.coroutines.test)

@@ -32,7 +32,10 @@ import java.net.NetworkInterface
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -165,21 +168,25 @@ class ReceiverForegroundService : Service() {
         settings: SilvercastSettings,
         forceRestart: Boolean
     ) = syncMutex.withLock {
-        app.playbackCoordinator.registeredProtocols().forEach { protocol ->
-            if (!ProtocolSyncPolicy.shouldRestartProtocol(protocol.id, previous, settings, forceRestart)) {
-                return@forEach
-            }
-            val enabled = ProtocolSyncPolicy.isEnabled(protocol.id, settings)
-            runCatching {
-                if (!enabled) {
-                    protocol.stopPlayback()
-                    app.playbackCoordinator.clearIfActive(protocol.id)
+        coroutineScope {
+            app.playbackCoordinator.registeredProtocols().map { protocol ->
+                async(Dispatchers.IO) {
+                    if (!ProtocolSyncPolicy.shouldRestartProtocol(protocol.id, previous, settings, forceRestart)) {
+                        return@async
+                    }
+                    val enabled = ProtocolSyncPolicy.isEnabled(protocol.id, settings)
+                    runCatching {
+                        if (!enabled) {
+                            protocol.stopPlayback()
+                            app.playbackCoordinator.clearIfActive(protocol.id)
+                        }
+                        protocol.stop()
+                        if (enabled) {
+                            protocol.start(settings.deviceName)
+                        }
+                    }
                 }
-                protocol.stop()
-                if (enabled) {
-                    protocol.start(settings.deviceName)
-                }
-            }
+            }.awaitAll()
         }
     }
 
