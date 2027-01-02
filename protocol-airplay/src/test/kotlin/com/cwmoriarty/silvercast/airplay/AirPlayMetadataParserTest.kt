@@ -51,4 +51,16 @@ class AirPlayMetadataParserTest {
         assertEquals(existing, AirPlayMetadataParser.parseDmap(byteArrayOf(), existing))
         assertEquals(existing, AirPlayMetadataParser.parseDmap(truncated, existing))
     }
+
+    @Test
+    fun `handles signed 32-bit TLV length overflow without throwing`() {
+        val existing = MediaMetadata(title = "Safe Title", artist = "Safe Artist")
+        // offset=0, length=0x7FFFFFF8 -> offset + 8 + length wraps negative if not guarded safely
+        val overflowPayload = byteArrayOf(
+            'm'.code.toByte(), 'i'.code.toByte(), 'n'.code.toByte(), 'm'.code.toByte(),
+            0x7F, 0xFF.toByte(), 0xFF.toByte(), 0xF8.toByte(),
+            'A'.code.toByte(), 'B'.code.toByte()
+        )
+        assertEquals(existing, AirPlayMetadataParser.parseDmap(overflowPayload, existing))
+    }
 }

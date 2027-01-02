@@ -3,12 +3,17 @@ package com.cwmoriarty.silvercast.airplay
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class AirPlayMdnsAdvertiser(context: Context) : AirPlayDiscoveryAdvertiser {
 
     private val nsdManager = context.applicationContext.getSystemService(Context.NSD_SERVICE) as? NsdManager
     private val lock = Any()
-    private val activeListeners = mutableListOf<NsdManager.RegistrationListener>()
+
+    private class TrackedRegistration(val listener: NsdManager.RegistrationListener, val latch: CountDownLatch)
+
+    private val activeRegistrations = mutableListOf<TrackedRegistration>()
 
     override fun start(
         deviceName: String,
@@ -18,10 +23,10 @@ class AirPlayMdnsAdvertiser(context: Context) : AirPlayDiscoveryAdvertiser {
         airplayPort: Int
     ) {
         synchronized(lock) {
-            stopLocked()
+            stopAndAwaitLocked()
             val manager = nsdManager ?: return
+            val pk = publicKeyHex?.takeIf { it.isNotBlank() } ?: return
             val compactMac = hwAddressHex.replace(":", "").uppercase()
-            val pk = publicKeyHex?.takeIf { it.isNotBlank() } ?: FALLBACK_PUBLIC_KEY_HEX
 
             val airplayInfo = NsdServiceInfo().apply {
                 serviceName = deviceName
@@ -29,7 +34,7 @@ class AirPlayMdnsAdvertiser(context: Context) : AirPlayDiscoveryAdvertiser {
                 port = airplayPort
                 setAttribute("deviceid", hwAddressHex)
                 setAttribute("features", FEATURES_HEX)
-                setAttribute("flags", "0x84")
+                setAttribute("flags", "0x44")
                 setAttribute("model", "AppleTV3,2")
                 setAttribute("pi", "2e388006-13ba-4041-9a67-25dd4a43d536")
                 setAttribute("pk", pk)
@@ -41,18 +46,21 @@ class AirPlayMdnsAdvertiser(context: Context) : AirPlayDiscoveryAdvertiser {
                 serviceName = "$compactMac@$deviceName"
                 serviceType = "_raop._tcp."
                 port = raopPort
+                setAttribute("txtvers", "1")
                 setAttribute("am", "AppleTV3,2")
                 setAttribute("ch", "2")
-                // PCM (0), AAC-LC (2), AAC-ELD (3) — all natively decoded on Android without FFmpeg
-                setAttribute("cn", "0,2,3")
+                // PCM (0), ALAC (1), AAC-LC (2), AAC-ELD (3)
+                setAttribute("cn", "0,1,2,3")
                 setAttribute("da", "true")
                 setAttribute("et", "0,3,5")
                 setAttribute("ft", FEATURES_HEX)
                 setAttribute("md", "0,1,2")
                 setAttribute("pk", pk)
+                setAttribute("rhd", "5.6.0.0")
                 setAttribute("sf", "0x4")
                 setAttribute("sr", "44100")
                 setAttribute("ss", "16")
+                setAttribute("sv", "false")
                 setAttribute("tp", "UDP")
                 setAttribute("vn", "65537")
                 setAttribute("vs", "220.68")
@@ -66,34 +74,45 @@ class AirPlayMdnsAdvertiser(context: Context) : AirPlayDiscoveryAdvertiser {
 
     override fun stop() {
         synchronized(lock) {
-            stopLocked()
+            stopAndAwaitLocked()
         }
     }
 
     private fun registerLocked(manager: NsdManager, info: NsdServiceInfo) {
+        val unregisterLatch = CountDownLatch(1)
         val listener = object : NsdManager.RegistrationListener {
             override fun onServiceRegistered(serviceInfo: NsdServiceInfo) = Unit
-            override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) = Unit
-            override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) = Unit
-            override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) = Unit
+            override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                unregisterLatch.countDown()
+            }
+            override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) {
+                unregisterLatch.countDown()
+            }
+            override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                unregisterLatch.countDown()
+            }
         }
         runCatching {
             manager.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener)
-            activeListeners.add(listener)
+            activeRegistrations.add(TrackedRegistration(listener, unregisterLatch))
         }
     }
 
-    private fun stopLocked() {
+    private fun stopAndAwaitLocked() {
         val manager = nsdManager ?: return
-        activeListeners.forEach { listener ->
-            runCatching { manager.unregisterService(listener) }
+        val toUnregister = activeRegistrations.toList()
+        activeRegistrations.clear()
+        toUnregister.forEach { tracked ->
+            runCatching { manager.unregisterService(tracked.listener) }
+                .onFailure { tracked.latch.countDown() }
         }
-        activeListeners.clear()
+        toUnregister.forEach { tracked ->
+            runCatching { tracked.latch.await(400L, TimeUnit.MILLISECONDS) }
+        }
     }
 
     companion object {
-        private const val FEATURES_HEX = "0x5A7FFEE6,0x0"
-        private const val FALLBACK_PUBLIC_KEY_HEX =
-            "b07727d6f6cd6e08b58ede525ec3cdeaa252ad9f683feb212ef8a205246554e7"
+        // Bit 42 (SupportsScreenMultiCodec -> 0x400 in upper 32 bits) enabled for H.265/HEVC mirroring
+        private const val FEATURES_HEX = "0x5A7FFEE6,0x400"
     }
 }

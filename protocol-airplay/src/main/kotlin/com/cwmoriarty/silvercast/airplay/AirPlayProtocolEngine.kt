@@ -39,6 +39,7 @@ class AirPlayProtocolEngine(
     private val lifecycleMutex = Mutex()
     private val audioActive = AtomicBoolean(false)
     private val mirroringActive = AtomicBoolean(false)
+    private val playbackGated = AtomicBoolean(false)
 
     @Volatile private var currentVolume: Float = 0.85f
     @Volatile private var currentClientName: String = "AirPlay Device"
@@ -49,12 +50,14 @@ class AirPlayProtocolEngine(
 
     private val eventListener = object : AirPlayEventListener {
         override fun onClientConnected(clientName: String) {
+            playbackGated.set(false)
             if (clientName.isNotBlank()) {
                 currentClientName = clientName
             }
         }
 
         override fun onClientDisconnected() {
+            playbackGated.set(false)
             audioActive.set(false)
             mirroringActive.set(false)
             audioOutput.stop()
@@ -67,7 +70,7 @@ class AirPlayProtocolEngine(
         }
 
         override fun onAudioData(data: ByteArray, length: Int, codecType: Int, sampleRate: Int, channels: Int) {
-            if (length <= 0) return
+            if (length <= 0 || playbackGated.get()) return
             val sr = if (sampleRate > 0) sampleRate else 44100
             val ch = if (channels > 0) channels else 2
             val firstPacket = audioActive.compareAndSet(false, true)
@@ -148,6 +151,7 @@ class AirPlayProtocolEngine(
         }
 
         override fun onMirroringStarted(clientName: String, width: Int, height: Int) {
+            playbackGated.set(false)
             val name = clientName.ifBlank { currentClientName }
             currentClientName = name
             mirroringActive.set(true)
@@ -167,7 +171,7 @@ class AirPlayProtocolEngine(
         }
 
         override fun onVideoNal(data: ByteArray, ptsUs: Long, isCodecConfig: Boolean, isH265: Boolean) {
-            if (data.isEmpty()) return
+            if (data.isEmpty() || playbackGated.get()) return
             if (mirroringActive.compareAndSet(false, true)) {
                 val name = currentClientName
                 val vol = currentVolume
@@ -189,6 +193,7 @@ class AirPlayProtocolEngine(
 
         override fun onVideoUrl(url: String, startPositionSec: Float) {
             if (url.isBlank()) return
+            playbackGated.set(false)
             mirroringActive.set(false)
             audioActive.set(false)
             audioOutput.stop()
@@ -223,6 +228,7 @@ class AirPlayProtocolEngine(
 
     override suspend fun start(deviceName: String) {
         lifecycleMutex.withLock {
+            playbackGated.set(false)
             _status.value = ProtocolStatus.STARTING
             try {
                 val started = nativeBridge.startServer(
@@ -256,17 +262,20 @@ class AirPlayProtocolEngine(
 
     override suspend fun stop() {
         lifecycleMutex.withLock {
+            playbackGated.set(true)
             runCatching { advertiser.stop() }
             runCatching { nativeBridge.stopServer() }
             audioActive.set(false)
             mirroringActive.set(false)
             audioOutput.stop()
             videoOutput.reset()
+            videoUrlBridge?.stop()
             _status.value = ProtocolStatus.STOPPED
         }
     }
 
     override suspend fun stopPlayback() {
+        playbackGated.set(true)
         audioActive.set(false)
         mirroringActive.set(false)
         runCatching { nativeBridge.disconnectClient() }

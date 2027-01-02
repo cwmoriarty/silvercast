@@ -35,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,6 +69,8 @@ fun MirroringScreen(
 
     val aspectRatio = (state.width.toFloat() / state.height.coerceAtLeast(1).toFloat())
         .coerceIn(0.4f, 3.0f)
+    val latestWidth by rememberUpdatedState(state.width)
+    val latestHeight by rememberUpdatedState(state.height)
 
     Box(
         modifier = modifier
@@ -87,11 +90,11 @@ fun MirroringScreen(
                     )
                     holder.addCallback(object : SurfaceHolder.Callback {
                         override fun surfaceCreated(holder: SurfaceHolder) {
-                            decoder.attachSurface(holder.surface, state.width, state.height)
+                            decoder.attachSurface(holder.surface, latestWidth, latestHeight)
                         }
 
                         override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                            decoder.attachSurface(holder.surface, state.width, state.height)
+                            decoder.attachSurface(holder.surface, latestWidth, latestHeight)
                         }
 
                         override fun surfaceDestroyed(holder: SurfaceHolder) {
@@ -103,9 +106,7 @@ fun MirroringScreen(
             onRelease = {
                 decoder.detachSurface()
             },
-            modifier = Modifier
-                .fillMaxSize()
-                .aspectRatio(aspectRatio, matchHeightConstraintsFirst = true)
+            modifier = Modifier.aspectRatio(aspectRatio, matchHeightConstraintsFirst = true)
         )
 
         if (showOverlay) {

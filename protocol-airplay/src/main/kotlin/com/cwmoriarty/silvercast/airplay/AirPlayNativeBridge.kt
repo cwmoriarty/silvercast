@@ -69,7 +69,8 @@ interface AirPlayVideoUrlBridge {
  */
 class UxPlayNativeBridge : AirPlayNativeBridge {
 
-    @Volatile private var nativeHandle: Long = 0L
+    private val handleLock = Any()
+    private var nativeHandle: Long = 0L
 
     override fun startServer(
         deviceName: String,
@@ -78,36 +79,40 @@ class UxPlayNativeBridge : AirPlayNativeBridge {
         airplayPort: Int,
         keyFilePath: String,
         listener: AirPlayEventListener
-    ): Boolean {
+    ): Boolean = synchronized(handleLock) {
         ensureLoaded()
-        stopServer()
+        stopServerLocked()
         val handle = nativeStartServer(deviceName, hwAddress, raopPort, airplayPort, keyFilePath, listener)
         nativeHandle = handle
-        return handle != 0L
+        handle != 0L
     }
 
-    override fun getPublicKeyHex(): String? {
+    override fun getPublicKeyHex(): String? = synchronized(handleLock) {
         val handle = nativeHandle
-        return if (handle != 0L) nativeGetPublicKeyHex(handle) else null
+        if (handle != 0L) nativeGetPublicKeyHex(handle) else null
     }
 
-    override fun getBoundPort(): Int {
+    override fun getBoundPort(): Int = synchronized(handleLock) {
         val handle = nativeHandle
-        return if (handle != 0L) nativeGetBoundPort(handle) else 0
+        if (handle != 0L) nativeGetBoundPort(handle) else 0
     }
 
-    override fun stopServer() {
+    override fun stopServer() = synchronized(handleLock) {
+        stopServerLocked()
+    }
+
+    override fun disconnectClient() = synchronized(handleLock) {
+        val handle = nativeHandle
+        if (handle != 0L) {
+            nativeDisconnectClient(handle)
+        }
+    }
+
+    private fun stopServerLocked() {
         val handle = nativeHandle
         nativeHandle = 0L
         if (handle != 0L) {
             nativeStopServer(handle)
-        }
-    }
-
-    override fun disconnectClient() {
-        val handle = nativeHandle
-        if (handle != 0L) {
-            nativeDisconnectClient(handle)
         }
     }
 

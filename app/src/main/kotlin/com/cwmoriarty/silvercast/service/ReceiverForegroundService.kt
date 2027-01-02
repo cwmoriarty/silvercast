@@ -54,6 +54,7 @@ class ReceiverForegroundService : Service() {
     private var wifiLock: WifiManager.WifiLock? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var lastSettings: SilvercastSettings? = null
+    @Volatile private var lastLocalIp: String = ""
     private lateinit var takeoverController: ForegroundTakeoverController
 
     override fun onCreate() {
@@ -74,6 +75,9 @@ class ReceiverForegroundService : Service() {
             app.settingsRepository.settings.distinctUntilChanged().collect { settings ->
                 val previous = lastSettings
                 lastSettings = settings
+                if (lastLocalIp.isEmpty()) {
+                    lastLocalIp = resolveLocalIpv4Address()
+                }
                 syncProtocols(
                     app = app,
                     previous = previous,
@@ -117,7 +121,10 @@ class ReceiverForegroundService : Service() {
             app.media3PlayerController.onPlaybackEnded = {
                 serviceScope.launch {
                     dlnaEngine.onPlaybackEnded()
-                    app.playbackCoordinator.clearIfActive(ProtocolId.AIRPLAY)
+                    val active = app.playbackCoordinator.state.value
+                    if (active is PlaybackState.VideoPlaying && active.protocol == ProtocolId.AIRPLAY) {
+                        app.playbackCoordinator.clearIfActive(ProtocolId.AIRPLAY)
+                    }
                 }
             }
             app.playbackCoordinator.register(dlnaEngine)
@@ -235,6 +242,9 @@ class ReceiverForegroundService : Service() {
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 val current = lastSettings ?: return
+                val currentIp = resolveLocalIpv4Address()
+                if (currentIp == lastLocalIp) return
+                lastLocalIp = currentIp
                 serviceScope.launch {
                     syncProtocols(app = app, previous = current, settings = current, forceRestart = true)
                 }

@@ -117,9 +117,16 @@ target_link_libraries(uxplay_core PUBLIC
     ssl
 )
 
-# ---------- JNI shared library ----------
+# ---------- JNI shared library (with MIT ALAC decoder & 16 KB Android 15 page alignment) ----------
 add_library(uxplay_jni SHARED
     ${CMAKE_CURRENT_SOURCE_DIR}/uxplay_jni.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/alac/alac.c
+)
+target_include_directories(uxplay_jni PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/alac
+)
+target_link_options(uxplay_jni PRIVATE
+    "-Wl,-z,max-page-size=16384"
 )
 target_link_libraries(uxplay_jni PRIVATE
     uxplay_core

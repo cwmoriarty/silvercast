@@ -204,4 +204,46 @@ class AirPlayProtocolEngineTest {
         engine.start("Silvercast")
         assertEquals(ProtocolStatus.ERROR, engine.status.value)
     }
+
+    @Test
+    fun `drops stale in-flight audio packets after stopPlayback until new client connects`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val coordinator = PlaybackCoordinator()
+        val bridge = FakeNativeBridge()
+        val audio = FakeAudioOutput()
+        val engine = AirPlayProtocolEngine(
+            coordinator = coordinator,
+            nativeBridge = bridge,
+            audioOutput = audio,
+            videoOutput = FakeVideoOutput(),
+            advertiser = FakeMdns(),
+            videoUrlBridge = null,
+            scope = TestScope(dispatcher)
+        )
+        coordinator.register(engine)
+        engine.start("Silvercast")
+
+        val listener = requireNotNull(bridge.listener)
+        listener.onClientConnected("iPhone")
+        listener.onAudioData(ByteArray(512), 512, UxPlayNativeBridge.CODEC_PCM, 44100, 2)
+        advanceUntilIdle()
+        assertEquals(ProtocolId.AIRPLAY, coordinator.state.value.activeProtocol)
+        assertEquals(1, audio.writtenBytes.size)
+
+        // Handoff stops AirPlay; simulate DLNA taking over while stale UDP audio packets still arrive
+        engine.stopPlayback()
+        coordinator.clearIfActive(ProtocolId.AIRPLAY)
+
+        listener.onAudioData(ByteArray(512), 512, UxPlayNativeBridge.CODEC_PCM, 44100, 2)
+        advanceUntilIdle()
+        assertEquals(PlaybackState.Idle, coordinator.state.value)
+        assertEquals(1, audio.writtenBytes.size)
+
+        // New client connection re-opens audio gate cleanly
+        listener.onClientConnected("iPad")
+        listener.onAudioData(ByteArray(256), 256, UxPlayNativeBridge.CODEC_PCM, 44100, 2)
+        advanceUntilIdle()
+        assertEquals(ProtocolId.AIRPLAY, coordinator.state.value.activeProtocol)
+        assertEquals(2, audio.writtenBytes.size)
+    }
 }

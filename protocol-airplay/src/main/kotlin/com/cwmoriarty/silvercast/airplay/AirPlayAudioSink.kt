@@ -70,6 +70,12 @@ class AirPlayAudioSink : AirPlayAudioOutput {
 
     override fun writeAudio(data: ByteArray, length: Int, codecType: Int) {
         if (length <= 0) return
+        if (codecType != UxPlayNativeBridge.CODEC_PCM &&
+            codecType != UxPlayNativeBridge.CODEC_AAC_LC &&
+            codecType != UxPlayNativeBridge.CODEC_AAC_ELD
+        ) {
+            return
+        }
         val safeLen = length.coerceAtMost(data.size)
         synchronized(lock) {
             if (track == null || codecType != activeCodecType) {
@@ -77,11 +83,17 @@ class AirPlayAudioSink : AirPlayAudioOutput {
             }
             val activeTrack = track ?: return
             if (codecType == UxPlayNativeBridge.CODEC_PCM) {
-                runCatching { activeTrack.write(data, 0, safeLen, AudioTrack.WRITE_BLOCKING) }
+                writeNonBlockingLocked(activeTrack, data, safeLen)
                 return
             }
             val decoder = aacDecoder ?: return
             decodeAndPlayAacLocked(decoder, activeTrack, data, safeLen)
+        }
+    }
+
+    private fun writeNonBlockingLocked(activeTrack: AudioTrack, data: ByteArray, length: Int) {
+        runCatching {
+            activeTrack.write(data, 0, length, AudioTrack.WRITE_NON_BLOCKING)
         }
     }
 
@@ -160,7 +172,7 @@ class AirPlayAudioSink : AirPlayAudioOutput {
                     outBuf.position(bufferInfo.offset)
                     outBuf.limit(bufferInfo.offset + size)
                     outBuf.get(pcmScratch, 0, size)
-                    activeTrack.write(pcmScratch, 0, size, AudioTrack.WRITE_BLOCKING)
+                    writeNonBlockingLocked(activeTrack, pcmScratch, size)
                 }
                 decoder.releaseOutputBuffer(outIndex, false)
                 outIndex = decoder.dequeueOutputBuffer(bufferInfo, 0L)

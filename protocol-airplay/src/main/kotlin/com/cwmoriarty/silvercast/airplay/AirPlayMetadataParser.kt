@@ -53,7 +53,7 @@ object AirPlayMetadataParser {
                 ((bytes[offset + 6].toInt() and 0xFF) shl 8) or
                 (bytes[offset + 7].toInt() and 0xFF)
 
-            if (length < 0 || offset + 8 + length > end) {
+            if (length < 0 || length > end - offset - 8) {
                 return
             }
 

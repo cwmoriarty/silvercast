@@ -6,12 +6,15 @@
 #include <cstdio>
 #include <string>
 #include <atomic>
+#include <mutex>
+#include <vector>
 
 extern "C" {
 #include "raop.h"
 #include "dnssd.h"
 #include "stream.h"
 #include "logger.h"
+#include "alac.h"
 }
 
 #define LOG_TAG "SilvercastAirPlay"
@@ -52,13 +55,36 @@ JNIEnv *get_jni_env() {
     return nullptr;
 }
 
+alac_file *create_raop_alac_decoder() {
+    alac_file *alac = alac_create(16, 2);
+    if (!alac) return nullptr;
+    // Standard AirPlay RAOP ALAC fmtp: 352 0 16 40 10 14 2 255 0 0 44100
+    alac->setinfo_max_samples_per_frame = 352;
+    alac->setinfo_7a = 0;
+    alac->setinfo_sample_size = 16;
+    alac->setinfo_rice_historymult = 40;
+    alac->setinfo_rice_initialhistory = 10;
+    alac->setinfo_rice_kmodifier = 14;
+    alac->setinfo_7f = 2;
+    alac->setinfo_80 = 255;
+    alac->setinfo_82 = 0;
+    alac->setinfo_86 = 0;
+    alac->setinfo_8a_rate = 44100;
+    alac_allocate_buffers(alac);
+    return alac;
+}
+
 struct UxPlayContext {
     raop_t *raop = nullptr;
     dnssd_t *dnssd = nullptr;
+    alac_file *alac = nullptr;
+    std::mutex alacMutex;
+    std::vector<unsigned char> alacPcmBuf;
     jobject listenerGlobalRef = nullptr;
     unsigned short boundPort = 0;
     std::string publicKeyHex;
     std::atomic<bool> alive{true};
+    std::atomic<float> volumeDb{-6.0f};
 
     jmethodID onClientConnected = nullptr;
     jmethodID onClientDisconnected = nullptr;
@@ -72,26 +98,6 @@ struct UxPlayContext {
     jmethodID onVideoUrl = nullptr;
     jmethodID onVideoStop = nullptr;
 };
-
-static bool is_codec_config_nal(const unsigned char *data, int len, bool is_h265) {
-    if (!data || len < 5) return false;
-    int offset = 0;
-    if (data[0] == 0x00 && data[1] == 0x00 && data[2] == 0x00 && data[3] == 0x01) {
-        offset = 4;
-    } else if (data[0] == 0x00 && data[1] == 0x00 && data[2] == 0x01) {
-        offset = 3;
-    } else {
-        return false;
-    }
-    if (offset >= len) return false;
-    if (is_h265) {
-        int nalType = (data[offset] >> 1) & 0x3F;
-        return nalType == 32 || nalType == 33 || nalType == 34; // VPS/SPS/PPS
-    } else {
-        int nalType = data[offset] & 0x1F;
-        return nalType == 7 || nalType == 8; // SPS/PPS
-    }
-}
 
 void cb_log(void *cls, int level, const char *msg) {
     (void) cls;
@@ -128,6 +134,128 @@ void cb_conn_reset(void *cls, int reason) {
     cb_conn_destroy(cls);
 }
 
+void cb_conn_feedback(void *cls) {
+    (void) cls;
+}
+
+void cb_video_pause(void *cls) {
+    (void) cls;
+}
+
+void cb_video_resume(void *cls) {
+    (void) cls;
+}
+
+void cb_video_flush(void *cls) {
+    (void) cls;
+}
+
+void cb_video_reset(void *cls, reset_type_t reset_type) {
+    if (reset_type == RESET_TYPE_ON_VIDEO_PLAY) return;
+    cb_conn_destroy(cls);
+}
+
+double cb_audio_set_client_volume(void *cls) {
+    auto *ctx = static_cast<UxPlayContext *>(cls);
+    return ctx ? static_cast<double>(ctx->volumeDb.load()) : -6.0;
+}
+
+void cb_audio_stop_coverart_rendering(void *cls) {
+    (void) cls;
+}
+
+void cb_audio_remote_control_id(void *cls, const char *dacp_id, const char *active_remote_header) {
+    (void) cls;
+    (void) dacp_id;
+    (void) active_remote_header;
+}
+
+void cb_audio_set_progress(void *cls, uint32_t *start, uint32_t *curr, uint32_t *end) {
+    (void) cls;
+    (void) start;
+    (void) curr;
+    (void) end;
+}
+
+void cb_audio_get_format(
+    void *cls,
+    unsigned char *ct,
+    unsigned short *spf,
+    bool *usingScreen,
+    bool *isMedia,
+    uint64_t *audioFormat
+) {
+    (void) cls;
+    (void) ct;
+    (void) spf;
+    (void) usingScreen;
+    (void) isMedia;
+    (void) audioFormat;
+}
+
+void cb_mirror_video_running(void *cls, bool is_running) {
+    (void) cls;
+    (void) is_running;
+}
+
+void cb_display_pin(void *cls, char *pin) {
+    (void) cls;
+    (void) pin;
+}
+
+void cb_register_client(void *cls, const char *device_id, const char *pk_str, const char *name) {
+    (void) cls;
+    (void) device_id;
+    (void) pk_str;
+    (void) name;
+}
+
+bool cb_check_register(void *cls, const char *pk_str) {
+    (void) cls;
+    (void) pk_str;
+    return true;
+}
+
+const char *cb_passwd(void *cls, int *len) {
+    (void) cls;
+    if (len) *len = 0;
+    return nullptr;
+}
+
+void cb_export_dacp(void *cls, const char *active_remote, const char *dacp_id) {
+    (void) cls;
+    (void) active_remote;
+    (void) dacp_id;
+}
+
+void cb_get_custom_profile(void *cls, const char **custom_profile) {
+    (void) cls;
+    if (custom_profile) *custom_profile = nullptr;
+}
+
+void cb_on_video_scrub(void *cls, const float position) {
+    (void) cls;
+    (void) position;
+}
+
+void cb_on_video_rate(void *cls, const float rate) {
+    (void) cls;
+    (void) rate;
+}
+
+void cb_on_video_acquire_playback_info(void *cls, playback_info_t *playback_video) {
+    (void) cls;
+    if (!playback_video) return;
+    memset(playback_video, 0, sizeof(playback_info_t));
+    playback_video->ready_to_play = true;
+    playback_video->rate = 1.0f;
+}
+
+float cb_on_video_playlist_remove(void *cls) {
+    (void) cls;
+    return 0.0f;
+}
+
 void cb_report_client_request(void *cls, char *deviceid, char *model, char *name, bool *admit) {
     (void) deviceid;
     (void) model;
@@ -149,15 +277,35 @@ void cb_audio_process(void *cls, raop_ntp_t *ntp, audio_decode_struct *data) {
     JNIEnv *env = get_jni_env();
     if (!env || !ctx->onAudioData) return;
 
-    jbyteArray arr = env->NewByteArray(data->data_len);
+    const unsigned char *payload = data->data;
+    int payloadLen = data->data_len;
+    int codecType = static_cast<int>(data->ct);
+
+    if (data->ct == 2) {
+        // Decode Apple Lossless (ALAC) natively to 16-bit stereo PCM
+        std::lock_guard<std::mutex> guard(ctx->alacMutex);
+        if (!ctx->alac) {
+            ctx->alac = create_raop_alac_decoder();
+            ctx->alacPcmBuf.resize(4096 * 4);
+        }
+        if (!ctx->alac) return;
+        int outSize = static_cast<int>(ctx->alacPcmBuf.size());
+        alac_decode_frame(ctx->alac, data->data, ctx->alacPcmBuf.data(), &outSize);
+        if (outSize <= 0) return;
+        payload = ctx->alacPcmBuf.data();
+        payloadLen = outSize;
+        codecType = 1; // CODEC_PCM
+    }
+
+    jbyteArray arr = env->NewByteArray(payloadLen);
     if (!arr) return;
-    env->SetByteArrayRegion(arr, 0, data->data_len, reinterpret_cast<const jbyte *>(data->data));
+    env->SetByteArrayRegion(arr, 0, payloadLen, reinterpret_cast<const jbyte *>(payload));
     env->CallVoidMethod(
         ctx->listenerGlobalRef,
         ctx->onAudioData,
         arr,
-        static_cast<jint>(data->data_len),
-        static_cast<jint>(data->ct),
+        static_cast<jint>(payloadLen),
+        static_cast<jint>(codecType),
         static_cast<jint>(44100),
         static_cast<jint>(2)
     );
@@ -177,6 +325,7 @@ void cb_audio_flush(void *cls) {
 void cb_audio_set_volume(void *cls, float volume) {
     auto *ctx = static_cast<UxPlayContext *>(cls);
     if (!ctx || !ctx->alive.load()) return;
+    ctx->volumeDb.store(volume);
     JNIEnv *env = get_jni_env();
     if (!env || !ctx->onVolumeDb) return;
     env->CallVoidMethod(ctx->listenerGlobalRef, ctx->onVolumeDb, static_cast<jfloat>(volume));
@@ -248,14 +397,15 @@ void cb_video_process(void *cls, raop_ntp_t *ntp, video_decode_struct *data) {
     jbyteArray arr = env->NewByteArray(data->data_len);
     if (!arr) return;
     env->SetByteArrayRegion(arr, 0, data->data_len, reinterpret_cast<const jbyte *>(data->data));
-    jboolean isConfig = is_codec_config_nal(data->data, data->data_len, data->is_h265) ? JNI_TRUE : JNI_FALSE;
+    // ntp_time_local is in nanoseconds; convert to microseconds for MediaCodec PTS
+    jlong ptsUs = static_cast<jlong>(data->ntp_time_local / 1000ULL);
     jboolean isH265 = data->is_h265 ? JNI_TRUE : JNI_FALSE;
     env->CallVoidMethod(
         ctx->listenerGlobalRef,
         ctx->onVideoNal,
         arr,
-        static_cast<jlong>(data->ntp_time_local),
-        isConfig,
+        ptsUs,
+        JNI_FALSE,
         isH265
     );
     env->DeleteLocalRef(arr);
@@ -366,6 +516,8 @@ Java_com_cwmoriarty_silvercast_airplay_UxPlayNativeBridge_nativeStartServer(
         delete ctx;
         return 0L;
     }
+    // Enable bit 42 (SupportsScreenMultiCodec -> H.265/HEVC mirroring support)
+    dnssd_set_airplay_features(ctx->dnssd, 42, 1);
 
     raop_callbacks_t cbs;
     memset(&cbs, 0, sizeof(cbs));
@@ -373,16 +525,37 @@ Java_com_cwmoriarty_silvercast_airplay_UxPlayNativeBridge_nativeStartServer(
     cbs.conn_init = cb_conn_init;
     cbs.conn_destroy = cb_conn_destroy;
     cbs.conn_reset = cb_conn_reset;
+    cbs.conn_feedback = cb_conn_feedback;
     cbs.report_client_request = cb_report_client_request;
     cbs.audio_process = cb_audio_process;
     cbs.audio_flush = cb_audio_flush;
+    cbs.audio_set_client_volume = cb_audio_set_client_volume;
     cbs.audio_set_volume = cb_audio_set_volume;
     cbs.audio_set_metadata = cb_audio_set_metadata;
     cbs.audio_set_coverart = cb_audio_set_coverart;
-    cbs.video_set_codec_and_size = cb_video_set_codec_and_size;
+    cbs.audio_stop_coverart_rendering = cb_audio_stop_coverart_rendering;
+    cbs.audio_remote_control_id = cb_audio_remote_control_id;
+    cbs.audio_set_progress = cb_audio_set_progress;
+    cbs.audio_get_format = cb_audio_get_format;
     cbs.video_process = cb_video_process;
+    cbs.video_pause = cb_video_pause;
+    cbs.video_resume = cb_video_resume;
+    cbs.video_flush = cb_video_flush;
+    cbs.video_reset = cb_video_reset;
+    cbs.video_set_codec_and_size = cb_video_set_codec_and_size;
+    cbs.mirror_video_running = cb_mirror_video_running;
+    cbs.display_pin = cb_display_pin;
+    cbs.register_client = cb_register_client;
+    cbs.check_register = cb_check_register;
+    cbs.passwd = cb_passwd;
+    cbs.export_dacp = cb_export_dacp;
+    cbs.get_custom_profile = cb_get_custom_profile;
     cbs.on_video_play = cb_on_video_play;
+    cbs.on_video_scrub = cb_on_video_scrub;
+    cbs.on_video_rate = cb_on_video_rate;
     cbs.on_video_stop = cb_on_video_stop;
+    cbs.on_video_acquire_playback_info = cb_on_video_acquire_playback_info;
+    cbs.on_video_playlist_remove = cb_on_video_playlist_remove;
 
     ntp_global_init();
     ctx->raop = raop_init(&cbs);
@@ -397,7 +570,6 @@ Java_com_cwmoriarty_silvercast_airplay_UxPlayNativeBridge_nativeStartServer(
     raop_set_log_callback(ctx->raop, cb_log, ctx);
     raop_set_log_level(ctx->raop, LOGGER_WARNING);
 
-    // nohold = 1 lets a new AirPlay sender cleanly take over from an older session
     if (raop_init2(ctx->raop, 1, macStr, keyFilePath.c_str()) != 0) {
         ALOGE("raop_init2 failed");
         raop_destroy(ctx->raop);
@@ -413,19 +585,27 @@ Java_com_cwmoriarty_silvercast_airplay_UxPlayNativeBridge_nativeStartServer(
     raop_set_plist(ctx->raop, "maxFPS", 30);
     raop_set_plist(ctx->raop, "hls", 1);
 
-    unsigned short tcpPorts[2] = { static_cast<unsigned short>(raopPort > 0 ? raopPort : 0), 0 };
+    // tcp[0] = mirror_data_lport (0 = dynamic), tcp[1] = raop httpd port
+    unsigned short desiredPort = static_cast<unsigned short>(raopPort > 0 ? raopPort : 0);
+    unsigned short tcpPorts[2] = { 0, desiredPort };
     unsigned short udpPorts[3] = { 0, 0, 0 };
     raop_set_tcp_ports(ctx->raop, tcpPorts);
     raop_set_udp_ports(ctx->raop, udpPorts);
 
     unsigned short port = raop_get_port(ctx->raop);
     if (raop_start_httpd(ctx->raop, &port) < 0) {
-        ALOGE("raop_start_httpd failed");
-        raop_destroy(ctx->raop);
-        dnssd_destroy(ctx->dnssd);
-        env->DeleteGlobalRef(ctx->listenerGlobalRef);
-        delete ctx;
-        return 0L;
+        // Fallback to ephemeral port if desiredPort is occupied
+        port = 0;
+        unsigned short fallbackTcp[2] = { 0, 0 };
+        raop_set_tcp_ports(ctx->raop, fallbackTcp);
+        if (raop_start_httpd(ctx->raop, &port) < 0) {
+            ALOGE("raop_start_httpd failed");
+            raop_destroy(ctx->raop);
+            dnssd_destroy(ctx->dnssd);
+            env->DeleteGlobalRef(ctx->listenerGlobalRef);
+            delete ctx;
+            return 0L;
+        }
     }
     raop_set_port(ctx->raop, port);
     raop_set_dnssd(ctx->raop, ctx->dnssd);
@@ -496,6 +676,13 @@ Java_com_cwmoriarty_silvercast_airplay_UxPlayNativeBridge_nativeStopServer(
     if (ctx->dnssd) {
         dnssd_destroy(ctx->dnssd);
         ctx->dnssd = nullptr;
+    }
+    {
+        std::lock_guard<std::mutex> guard(ctx->alacMutex);
+        if (ctx->alac) {
+            alac_free(ctx->alac);
+            ctx->alac = nullptr;
+        }
     }
     if (ctx->listenerGlobalRef) {
         env->DeleteGlobalRef(ctx->listenerGlobalRef);

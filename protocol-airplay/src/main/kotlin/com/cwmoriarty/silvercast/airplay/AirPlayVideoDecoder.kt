@@ -49,9 +49,14 @@ class AirPlayVideoDecoder : AirPlayVideoOutput {
 
     fun attachSurface(newSurface: Surface, width: Int, height: Int) {
         synchronized(lock) {
+            val w = width.coerceAtLeast(320)
+            val h = height.coerceAtLeast(240)
+            if (newSurface === surface && w == configuredWidth && h == configuredHeight && codec != null) {
+                return
+            }
             surface = newSurface
-            configuredWidth = width.coerceAtLeast(320)
-            configuredHeight = height.coerceAtLeast(240)
+            configuredWidth = w
+            configuredHeight = h
             releaseCodecLocked()
             val replay = bufferState.onSurfaceAttached()
             initCodecLocked(newSurface, configuredWidth, configuredHeight, activeMimeType)
@@ -72,20 +77,31 @@ class AirPlayVideoDecoder : AirPlayVideoOutput {
     override fun feedNalUnit(data: ByteArray, ptsUs: Long, isCodecConfig: Boolean, isH265: Boolean) {
         if (data.isEmpty()) return
         val desiredMime = if (isH265) MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
-        bufferState.recordNal(data, isCodecConfig)
+        val parsedNals = AirPlayNalParser.splitAnnexB(data, isH265).ifEmpty {
+            listOf(ParsedNalUnit(data, isCodecConfig))
+        }
+
         synchronized(lock) {
             if (desiredMime != activeMimeType) {
                 activeMimeType = desiredMime
+                bufferState.reset()
                 val activeSurface = surface
                 releaseCodecLocked()
                 if (activeSurface != null && activeSurface.isValid && bufferState.isSurfaceAttached) {
                     initCodecLocked(activeSurface, configuredWidth, configuredHeight, activeMimeType)
                 }
             }
-            if (!bufferState.isSurfaceAttached || codec == null) return
-            val flags = if (isCodecConfig) MediaCodec.BUFFER_FLAG_CODEC_CONFIG else 0
-            queueInputLocked(data, ptsUs, flags)
-            drainOutputLocked()
+            parsedNals.forEach { nal ->
+                if (nal.isCodecConfig) {
+                    bufferState.recordNal(nal.data, true)
+                }
+                if (!bufferState.isSurfaceAttached || codec == null) return@forEach
+                val flags = if (nal.isCodecConfig) MediaCodec.BUFFER_FLAG_CODEC_CONFIG else 0
+                queueInputLocked(nal.data, if (nal.isCodecConfig) 0L else ptsUs, flags)
+            }
+            if (bufferState.isSurfaceAttached && codec != null) {
+                drainOutputLocked()
+            }
         }
     }
 
@@ -144,10 +160,13 @@ class AirPlayVideoDecoder : AirPlayVideoOutput {
     private fun drainOutputLocked() {
         val decoder = codec ?: return
         runCatching {
-            var outputIndex = decoder.dequeueOutputBuffer(bufferInfo, 0L)
-            while (outputIndex >= 0) {
-                decoder.releaseOutputBuffer(outputIndex, true)
-                outputIndex = decoder.dequeueOutputBuffer(bufferInfo, 0L)
+            while (true) {
+                val outputIndex = decoder.dequeueOutputBuffer(bufferInfo, 0L)
+                when {
+                    outputIndex >= 0 -> decoder.releaseOutputBuffer(outputIndex, true)
+                    outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> continue
+                    else -> break
+                }
             }
         }
     }
