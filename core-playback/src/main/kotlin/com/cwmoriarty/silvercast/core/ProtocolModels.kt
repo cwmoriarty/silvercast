@@ -19,8 +19,30 @@ data class MediaMetadata(
     val artist: String? = null,
     val album: String? = null,
     val artworkUrl: String? = null,
-    val durationMs: Long = 0L
-)
+    val durationMs: Long = 0L,
+    val artworkBytes: ByteArray? = null
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is MediaMetadata) return false
+        return title == other.title &&
+            artist == other.artist &&
+            album == other.album &&
+            artworkUrl == other.artworkUrl &&
+            durationMs == other.durationMs &&
+            artworkBytes.contentEquals(other.artworkBytes)
+    }
+
+    override fun hashCode(): Int {
+        var result = title.hashCode()
+        result = 31 * result + (artist?.hashCode() ?: 0)
+        result = 31 * result + (album?.hashCode() ?: 0)
+        result = 31 * result + (artworkUrl?.hashCode() ?: 0)
+        result = 31 * result + durationMs.hashCode()
+        result = 31 * result + (artworkBytes?.contentHashCode() ?: 0)
+        return result
+    }
+}
 
 sealed interface PlaybackState {
     val activeProtocol: ProtocolId?
@@ -28,6 +50,7 @@ sealed interface PlaybackState {
             is Idle -> null
             is AudioPlaying -> protocol
             is VideoPlaying -> protocol
+            is Mirroring -> protocol
             is WebSessionPlaying -> protocol
             is Error -> protocol
         }
@@ -49,6 +72,14 @@ sealed interface PlaybackState {
         val mediaUrl: String,
         val isPlaying: Boolean,
         val positionMs: Long,
+        val volume: Float
+    ) : PlaybackState
+
+    data class Mirroring(
+        val protocol: ProtocolId,
+        val clientName: String,
+        val width: Int,
+        val height: Int,
         val volume: Float
     ) : PlaybackState
 
