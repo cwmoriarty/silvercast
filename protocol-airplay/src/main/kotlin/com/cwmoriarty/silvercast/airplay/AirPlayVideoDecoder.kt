@@ -44,6 +44,7 @@ class AirPlayVideoDecoder : AirPlayVideoOutput {
     private var surface: Surface? = null
     private var configuredWidth = 1920
     private var configuredHeight = 1080
+    private var activeMimeType = MediaFormat.MIMETYPE_VIDEO_AVC
     private val bufferInfo = MediaCodec.BufferInfo()
 
     fun attachSurface(newSurface: Surface, width: Int, height: Int) {
@@ -53,7 +54,7 @@ class AirPlayVideoDecoder : AirPlayVideoOutput {
             configuredHeight = height.coerceAtLeast(240)
             releaseCodecLocked()
             val replay = bufferState.onSurfaceAttached()
-            initCodecLocked(newSurface, configuredWidth, configuredHeight)
+            initCodecLocked(newSurface, configuredWidth, configuredHeight, activeMimeType)
             replay.forEach { csd ->
                 queueInputLocked(csd, 0L, MediaCodec.BUFFER_FLAG_CODEC_CONFIG)
             }
@@ -68,10 +69,19 @@ class AirPlayVideoDecoder : AirPlayVideoOutput {
         }
     }
 
-    override fun feedNalUnit(data: ByteArray, ptsUs: Long, isCodecConfig: Boolean) {
+    override fun feedNalUnit(data: ByteArray, ptsUs: Long, isCodecConfig: Boolean, isH265: Boolean) {
         if (data.isEmpty()) return
+        val desiredMime = if (isH265) MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
         bufferState.recordNal(data, isCodecConfig)
         synchronized(lock) {
+            if (desiredMime != activeMimeType) {
+                activeMimeType = desiredMime
+                val activeSurface = surface
+                releaseCodecLocked()
+                if (activeSurface != null && activeSurface.isValid && bufferState.isSurfaceAttached) {
+                    initCodecLocked(activeSurface, configuredWidth, configuredHeight, activeMimeType)
+                }
+            }
             if (!bufferState.isSurfaceAttached || codec == null) return
             val flags = if (isCodecConfig) MediaCodec.BUFFER_FLAG_CODEC_CONFIG else 0
             queueInputLocked(data, ptsUs, flags)
@@ -85,7 +95,7 @@ class AirPlayVideoDecoder : AirPlayVideoOutput {
             releaseCodecLocked()
             val activeSurface = surface
             if (activeSurface != null && activeSurface.isValid && bufferState.isSurfaceAttached) {
-                initCodecLocked(activeSurface, configuredWidth, configuredHeight)
+                initCodecLocked(activeSurface, configuredWidth, configuredHeight, activeMimeType)
             }
         }
     }
@@ -99,10 +109,10 @@ class AirPlayVideoDecoder : AirPlayVideoOutput {
         }
     }
 
-    private fun initCodecLocked(targetSurface: Surface, width: Int, height: Int) {
+    private fun initCodecLocked(targetSurface: Surface, width: Int, height: Int, mimeType: String) {
         runCatching {
-            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height)
-            val decoder = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            val format = MediaFormat.createVideoFormat(mimeType, width, height)
+            val decoder = MediaCodec.createDecoderByType(mimeType)
             decoder.configure(format, targetSurface, null, 0)
             decoder.start()
             codec = decoder
@@ -118,11 +128,12 @@ class AirPlayVideoDecoder : AirPlayVideoOutput {
             if (inputIndex >= 0) {
                 val inputBuffer = decoder.getInputBuffer(inputIndex) ?: return
                 inputBuffer.clear()
-                inputBuffer.put(data, 0, data.size.coerceAtMost(inputBuffer.capacity()))
+                val copyLen = data.size.coerceAtMost(inputBuffer.capacity())
+                inputBuffer.put(data, 0, copyLen)
                 decoder.queueInputBuffer(
                     inputIndex,
                     0,
-                    data.size.coerceAtMost(inputBuffer.capacity()),
+                    copyLen,
                     ptsUs.coerceAtLeast(0L),
                     flags
                 )

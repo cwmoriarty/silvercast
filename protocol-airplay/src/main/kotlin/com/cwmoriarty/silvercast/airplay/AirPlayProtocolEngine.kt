@@ -26,6 +26,7 @@ class AirPlayProtocolEngine(
     private val advertiser: AirPlayDiscoveryAdvertiser,
     private val videoUrlBridge: AirPlayVideoUrlBridge?,
     private val hwAddress: ByteArray = DEFAULT_HW_ADDRESS,
+    private val keyFilePath: String = "",
     private val raopPort: Int = DEFAULT_RAOP_PORT,
     private val airplayPort: Int = DEFAULT_AIRPLAY_PORT,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -42,6 +43,7 @@ class AirPlayProtocolEngine(
     @Volatile private var currentVolume: Float = 0.85f
     @Volatile private var currentClientName: String = "AirPlay Device"
     @Volatile private var currentMetadata: MediaMetadata = MediaMetadata(title = "AirPlay Audio")
+    @Volatile private var currentCodecType: Int = UxPlayNativeBridge.CODEC_PCM
     @Volatile private var currentSampleRate: Int = 44100
     @Volatile private var currentChannels: Int = 2
 
@@ -64,15 +66,16 @@ class AirPlayProtocolEngine(
             }
         }
 
-        override fun onAudioPcm(data: ByteArray, length: Int, sampleRate: Int, channels: Int) {
+        override fun onAudioData(data: ByteArray, length: Int, codecType: Int, sampleRate: Int, channels: Int) {
             if (length <= 0) return
             val sr = if (sampleRate > 0) sampleRate else 44100
             val ch = if (channels > 0) channels else 2
             val firstPacket = audioActive.compareAndSet(false, true)
-            if (firstPacket || sr != currentSampleRate || ch != currentChannels) {
+            if (firstPacket || codecType != currentCodecType || sr != currentSampleRate || ch != currentChannels) {
+                currentCodecType = codecType
                 currentSampleRate = sr
                 currentChannels = ch
-                audioOutput.start(sr, ch)
+                audioOutput.start(codecType, sr, ch)
                 audioOutput.setVolume(currentVolume)
             }
             if (firstPacket && !mirroringActive.get()) {
@@ -91,7 +94,7 @@ class AirPlayProtocolEngine(
                     )
                 }
             }
-            audioOutput.writePcm(data, length)
+            audioOutput.writeAudio(data, length, codecType)
         }
 
         override fun onAudioFlush() {
@@ -163,7 +166,7 @@ class AirPlayProtocolEngine(
             }
         }
 
-        override fun onVideoNal(data: ByteArray, ptsUs: Long, isCodecConfig: Boolean) {
+        override fun onVideoNal(data: ByteArray, ptsUs: Long, isCodecConfig: Boolean, isH265: Boolean) {
             if (data.isEmpty()) return
             if (mirroringActive.compareAndSet(false, true)) {
                 val name = currentClientName
@@ -181,7 +184,7 @@ class AirPlayProtocolEngine(
                     )
                 }
             }
-            videoOutput.feedNalUnit(data, ptsUs, isCodecConfig)
+            videoOutput.feedNalUnit(data, ptsUs, isCodecConfig, isH265)
         }
 
         override fun onVideoUrl(url: String, startPositionSec: Float) {
@@ -227,17 +230,20 @@ class AirPlayProtocolEngine(
                     hwAddress = hwAddress,
                     raopPort = raopPort,
                     airplayPort = airplayPort,
+                    keyFilePath = keyFilePath,
                     listener = eventListener
                 )
                 if (!started) {
                     _status.value = ProtocolStatus.ERROR
                     return
                 }
+                val boundPort = nativeBridge.getBoundPort().takeIf { it > 0 } ?: raopPort
                 advertiser.start(
                     deviceName = deviceName,
                     hwAddressHex = formatHwAddress(hwAddress),
-                    raopPort = raopPort,
-                    airplayPort = airplayPort
+                    publicKeyHex = nativeBridge.getPublicKeyHex(),
+                    raopPort = boundPort,
+                    airplayPort = boundPort
                 )
                 _status.value = ProtocolStatus.RUNNING
             } catch (_: Throwable) {

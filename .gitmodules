@@ -1,0 +1,9 @@
+[submodule "protocol-airplay/src/main/cpp/third_party/UxPlay"]
+	path = protocol-airplay/src/main/cpp/third_party/UxPlay
+	url = https://github.com/FDH2/UxPlay.git
+[submodule "protocol-airplay/src/main/cpp/third_party/libplist"]
+	path = protocol-airplay/src/main/cpp/third_party/libplist
+	url = https://github.com/libimobiledevice/libplist.git
+[submodule "protocol-airplay/src/main/cpp/third_party/openssl-cmake"]
+	path = protocol-airplay/src/main/cpp/third_party/openssl-cmake
+	url = https://github.com/viaduck/openssl-cmake.git

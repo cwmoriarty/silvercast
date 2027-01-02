@@ -1,6 +1,8 @@
 # Gradle & Android
 .gradle/
 .kotlin/
+.cxx/
+**/.cxx/
 build/
 **/build/
 local.properties

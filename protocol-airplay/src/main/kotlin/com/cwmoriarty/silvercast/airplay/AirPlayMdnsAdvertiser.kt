@@ -10,11 +10,18 @@ class AirPlayMdnsAdvertiser(context: Context) : AirPlayDiscoveryAdvertiser {
     private val lock = Any()
     private val activeListeners = mutableListOf<NsdManager.RegistrationListener>()
 
-    override fun start(deviceName: String, hwAddressHex: String, raopPort: Int, airplayPort: Int) {
+    override fun start(
+        deviceName: String,
+        hwAddressHex: String,
+        publicKeyHex: String?,
+        raopPort: Int,
+        airplayPort: Int
+    ) {
         synchronized(lock) {
             stopLocked()
             val manager = nsdManager ?: return
             val compactMac = hwAddressHex.replace(":", "").uppercase()
+            val pk = publicKeyHex?.takeIf { it.isNotBlank() } ?: FALLBACK_PUBLIC_KEY_HEX
 
             val airplayInfo = NsdServiceInfo().apply {
                 serviceName = deviceName
@@ -22,10 +29,10 @@ class AirPlayMdnsAdvertiser(context: Context) : AirPlayDiscoveryAdvertiser {
                 port = airplayPort
                 setAttribute("deviceid", hwAddressHex)
                 setAttribute("features", FEATURES_HEX)
-                setAttribute("flags", "0x4")
+                setAttribute("flags", "0x84")
                 setAttribute("model", "AppleTV3,2")
-                setAttribute("pi", "b08f5a79-db29-4384-b456-a4784d9e6055")
-                setAttribute("pk", PUBLIC_KEY_HEX)
+                setAttribute("pi", "2e388006-13ba-4041-9a67-25dd4a43d536")
+                setAttribute("pk", pk)
                 setAttribute("srcvers", "220.68")
                 setAttribute("vv", "2")
             }
@@ -36,12 +43,13 @@ class AirPlayMdnsAdvertiser(context: Context) : AirPlayDiscoveryAdvertiser {
                 port = raopPort
                 setAttribute("am", "AppleTV3,2")
                 setAttribute("ch", "2")
-                setAttribute("cn", "0,1,2,3")
+                // PCM (0), AAC-LC (2), AAC-ELD (3) — all natively decoded on Android without FFmpeg
+                setAttribute("cn", "0,2,3")
                 setAttribute("da", "true")
                 setAttribute("et", "0,3,5")
                 setAttribute("ft", FEATURES_HEX)
                 setAttribute("md", "0,1,2")
-                setAttribute("pk", PUBLIC_KEY_HEX)
+                setAttribute("pk", pk)
                 setAttribute("sf", "0x4")
                 setAttribute("sr", "44100")
                 setAttribute("ss", "16")
@@ -84,8 +92,8 @@ class AirPlayMdnsAdvertiser(context: Context) : AirPlayDiscoveryAdvertiser {
     }
 
     companion object {
-        private const val FEATURES_HEX = "0x5A7FFFF7,0x1E"
-        private const val PUBLIC_KEY_HEX =
+        private const val FEATURES_HEX = "0x5A7FFEE6,0x0"
+        private const val FALLBACK_PUBLIC_KEY_HEX =
             "b07727d6f6cd6e08b58ede525ec3cdeaa252ad9f683feb212ef8a205246554e7"
     }
 }

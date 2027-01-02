@@ -3,23 +3,31 @@ package com.cwmoriarty.silvercast.airplay
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.MediaCodec
+import android.media.MediaFormat
+import java.nio.ByteBuffer
 
 class AirPlayAudioSink : AirPlayAudioOutput {
 
     private val lock = Any()
     private var track: AudioTrack? = null
+    private var aacDecoder: MediaCodec? = null
+    private var activeCodecType = UxPlayNativeBridge.CODEC_PCM
     private var currentSampleRate = 44100
     private var currentChannels = 2
     private var currentVolume = 0.85f
+    private val bufferInfo = MediaCodec.BufferInfo()
+    private var pcmScratch = ByteArray(8192)
 
-    override fun start(sampleRate: Int, channels: Int) {
+    override fun start(codecType: Int, sampleRate: Int, channels: Int) {
         synchronized(lock) {
             val sr = sampleRate.coerceIn(8000, 192000)
             val ch = if (channels == 1) 1 else 2
-            if (track != null && sr == currentSampleRate && ch == currentChannels) {
+            if (track != null && sr == currentSampleRate && ch == currentChannels && codecType == activeCodecType) {
                 return
             }
             releaseLocked()
+            activeCodecType = codecType
             currentSampleRate = sr
             currentChannels = ch
 
@@ -53,17 +61,27 @@ class AirPlayAudioSink : AirPlayAudioOutput {
             created.setVolume(currentVolume)
             created.play()
             track = created
+
+            if (codecType == UxPlayNativeBridge.CODEC_AAC_LC || codecType == UxPlayNativeBridge.CODEC_AAC_ELD) {
+                initAacDecoderLocked(codecType, sr, ch)
+            }
         }
     }
 
-    override fun writePcm(data: ByteArray, length: Int) {
+    override fun writeAudio(data: ByteArray, length: Int, codecType: Int) {
         if (length <= 0) return
         val safeLen = length.coerceAtMost(data.size)
         synchronized(lock) {
-            val active = track ?: return
-            runCatching {
-                active.write(data, 0, safeLen, AudioTrack.WRITE_BLOCKING)
+            if (track == null || codecType != activeCodecType) {
+                start(codecType, currentSampleRate, currentChannels)
             }
+            val activeTrack = track ?: return
+            if (codecType == UxPlayNativeBridge.CODEC_PCM) {
+                runCatching { activeTrack.write(data, 0, safeLen, AudioTrack.WRITE_BLOCKING) }
+                return
+            }
+            val decoder = aacDecoder ?: return
+            decodeAndPlayAacLocked(decoder, activeTrack, data, safeLen)
         }
     }
 
@@ -77,6 +95,7 @@ class AirPlayAudioSink : AirPlayAudioOutput {
 
     override fun flush() {
         synchronized(lock) {
+            runCatching { aacDecoder?.flush() }
             runCatching {
                 track?.let {
                     it.pause()
@@ -93,7 +112,73 @@ class AirPlayAudioSink : AirPlayAudioOutput {
         }
     }
 
+    private fun initAacDecoderLocked(codecType: Int, sampleRate: Int, channels: Int) {
+        runCatching {
+            val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, channels)
+            // AudioSpecificConfig:
+            // AAC-LC 44.1kHz stereo: 0x12 0x10
+            // AAC-ELD 44.1kHz stereo (480-sample frames used by AirPlay mirroring): 0xF8 0xE8 0x50 0x00
+            val csd = if (codecType == UxPlayNativeBridge.CODEC_AAC_ELD) {
+                byteArrayOf(0xF8.toByte(), 0xE8.toByte(), 0x50, 0x00)
+            } else {
+                byteArrayOf(0x12, 0x10)
+            }
+            format.setByteBuffer("csd-0", ByteBuffer.wrap(csd))
+            val decoder = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+            decoder.configure(format, null, null, 0)
+            decoder.start()
+            aacDecoder = decoder
+        }.onFailure {
+            releaseDecoderLocked()
+        }
+    }
+
+    private fun decodeAndPlayAacLocked(
+        decoder: MediaCodec,
+        activeTrack: AudioTrack,
+        data: ByteArray,
+        length: Int
+    ) {
+        runCatching {
+            val inputIndex = decoder.dequeueInputBuffer(5_000L)
+            if (inputIndex >= 0) {
+                val inputBuf = decoder.getInputBuffer(inputIndex) ?: return
+                inputBuf.clear()
+                val toCopy = length.coerceAtMost(inputBuf.capacity())
+                inputBuf.put(data, 0, toCopy)
+                decoder.queueInputBuffer(inputIndex, 0, toCopy, 0L, 0)
+            }
+
+            var outIndex = decoder.dequeueOutputBuffer(bufferInfo, 0L)
+            while (outIndex >= 0) {
+                val outBuf = decoder.getOutputBuffer(outIndex)
+                val size = bufferInfo.size
+                if (outBuf != null && size > 0) {
+                    if (pcmScratch.size < size) {
+                        pcmScratch = ByteArray(size)
+                    }
+                    outBuf.position(bufferInfo.offset)
+                    outBuf.limit(bufferInfo.offset + size)
+                    outBuf.get(pcmScratch, 0, size)
+                    activeTrack.write(pcmScratch, 0, size, AudioTrack.WRITE_BLOCKING)
+                }
+                decoder.releaseOutputBuffer(outIndex, false)
+                outIndex = decoder.dequeueOutputBuffer(bufferInfo, 0L)
+            }
+        }
+    }
+
+    private fun releaseDecoderLocked() {
+        val dec = aacDecoder
+        aacDecoder = null
+        if (dec != null) {
+            runCatching { dec.stop() }
+            runCatching { dec.release() }
+        }
+    }
+
     private fun releaseLocked() {
+        releaseDecoderLocked()
         val active = track
         track = null
         if (active != null) {

@@ -33,6 +33,7 @@ class AirPlayProtocolEngineTest {
             hwAddress: ByteArray,
             raopPort: Int,
             airplayPort: Int,
+            keyFilePath: String,
             listener: AirPlayEventListener
         ): Boolean {
             if (throwLinkError) throw UnsatisfiedLinkError("libuxplay_jni.so missing")
@@ -40,6 +41,9 @@ class AirPlayProtocolEngineTest {
             started = true
             return true
         }
+
+        override fun getPublicKeyHex(): String = "deadbeef"
+        override fun getBoundPort(): Int = 5000
 
         override fun stopServer() {
             started = false
@@ -57,8 +61,8 @@ class AirPlayProtocolEngineTest {
         var lastVolume = 0.8f
         val writtenBytes = mutableListOf<Int>()
 
-        override fun start(sampleRate: Int, channels: Int) {}
-        override fun writePcm(data: ByteArray, length: Int) { writtenBytes.add(length) }
+        override fun start(codecType: Int, sampleRate: Int, channels: Int) {}
+        override fun writeAudio(data: ByteArray, length: Int, codecType: Int) { writtenBytes.add(length) }
         override fun setVolume(volume: Float) { lastVolume = volume }
         override fun flush() { flushCalls++ }
         override fun stop() { stopCalls++ }
@@ -68,14 +72,28 @@ class AirPlayProtocolEngineTest {
         var resetCalls = 0
         var framesReceived = 0
 
-        override fun feedNalUnit(data: ByteArray, ptsUs: Long, isCodecConfig: Boolean) { framesReceived++ }
+        override fun feedNalUnit(data: ByteArray, ptsUs: Long, isCodecConfig: Boolean, isH265: Boolean) {
+            framesReceived++
+        }
+
         override fun reset() { resetCalls++ }
     }
 
     private class FakeMdns : AirPlayDiscoveryAdvertiser {
         var startCalls = 0
         var stopCalls = 0
-        override fun start(deviceName: String, hwAddressHex: String, raopPort: Int, airplayPort: Int) { startCalls++ }
+        var lastPublicKey: String? = null
+        override fun start(
+            deviceName: String,
+            hwAddressHex: String,
+            publicKeyHex: String?,
+            raopPort: Int,
+            airplayPort: Int
+        ) {
+            startCalls++
+            lastPublicKey = publicKeyHex
+        }
+
         override fun stop() { stopCalls++ }
     }
 
@@ -118,9 +136,10 @@ class AirPlayProtocolEngineTest {
         engine.start("Kitchen Echo Show")
         assertEquals(ProtocolStatus.RUNNING, engine.status.value)
         assertEquals(1, mdns.startCalls)
+        assertEquals("deadbeef", mdns.lastPublicKey)
 
         val listener = requireNotNull(bridge.listener)
-        listener.onAudioPcm(ByteArray(1024), 1024, 44100, 2)
+        listener.onAudioData(ByteArray(1024), 1024, UxPlayNativeBridge.CODEC_AAC_LC, 44100, 2)
         val art = byteArrayOf(1, 2, 3, 4)
         listener.onCoverArt(art)
         listener.onVolumeDb(-6.0f)
@@ -154,7 +173,7 @@ class AirPlayProtocolEngineTest {
 
         val listener = requireNotNull(bridge.listener)
         listener.onMirroringStarted("iPhone", 1920, 1080)
-        listener.onVideoNal(byteArrayOf(0, 0, 0, 1, 0x67), 0L, true)
+        listener.onVideoNal(byteArrayOf(0, 0, 0, 1, 0x67), 0L, true, false)
         advanceUntilIdle()
 
         val state = coordinator.state.value as PlaybackState.Mirroring
