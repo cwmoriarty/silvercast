@@ -71,9 +71,13 @@ fun NowPlayingScreen(
                     .clip(RoundedCornerShape(24.dp)),
                 color = MaterialTheme.colorScheme.surfaceVariant
             ) {
-                if (!state.metadata.artworkUrl.isNullOrBlank()) {
+                val artworkModel: Any? = state.metadata.artworkBytes
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: state.metadata.artworkUrl?.takeIf { it.isNotBlank() }
+
+                if (artworkModel != null) {
                     AsyncImage(
-                        model = state.metadata.artworkUrl,
+                        model = artworkModel,
                         contentDescription = state.metadata.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

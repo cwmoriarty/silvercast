@@ -21,12 +21,16 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.cwmoriarty.silvercast.MainActivity
 import com.cwmoriarty.silvercast.SilvercastApplication
+import com.cwmoriarty.silvercast.airplay.AirPlayMdnsAdvertiser
+import com.cwmoriarty.silvercast.airplay.AirPlayProtocolEngine
+import com.cwmoriarty.silvercast.airplay.UxPlayNativeBridge
 import com.cwmoriarty.silvercast.core.PlaybackState
 import com.cwmoriarty.silvercast.core.ProtocolId
 import com.cwmoriarty.silvercast.core.ReceiverProtocol
 import com.cwmoriarty.silvercast.dlna.DlnaProtocolEngine
 import com.cwmoriarty.silvercast.settings.SilvercastSettings
 import com.cwmoriarty.silvercast.youtube.YouTubeProtocolEngine
+import java.io.File
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import kotlinx.coroutines.CoroutineScope
@@ -88,6 +92,7 @@ class ReceiverForegroundService : Service() {
                     val title = when (state) {
                         is PlaybackState.AudioPlaying -> state.metadata.title
                         is PlaybackState.VideoPlaying -> state.metadata.title
+                        is PlaybackState.Mirroring -> state.clientName
                         is PlaybackState.WebSessionPlaying -> state.title
                         is PlaybackState.Error -> state.message
                         PlaybackState.Idle -> "Silvercast"
@@ -110,7 +115,10 @@ class ReceiverForegroundService : Service() {
                 hostAddressProvider = { resolveLocalIpv4Address() }
             )
             app.media3PlayerController.onPlaybackEnded = {
-                serviceScope.launch { dlnaEngine.onPlaybackEnded() }
+                serviceScope.launch {
+                    dlnaEngine.onPlaybackEnded()
+                    app.playbackCoordinator.clearIfActive(ProtocolId.AIRPLAY)
+                }
             }
             app.playbackCoordinator.register(dlnaEngine)
         }
@@ -119,6 +127,20 @@ class ReceiverForegroundService : Service() {
                 YouTubeProtocolEngine(
                     coordinator = app.playbackCoordinator,
                     hostAddressProvider = { resolveLocalIpv4Address() }
+                )
+            )
+        }
+        if (ProtocolId.AIRPLAY !in existingIds) {
+            val keyFile = File(filesDir, "airplay.key").absolutePath
+            app.playbackCoordinator.register(
+                AirPlayProtocolEngine(
+                    coordinator = app.playbackCoordinator,
+                    nativeBridge = UxPlayNativeBridge(),
+                    audioOutput = app.airPlayAudioSink,
+                    videoOutput = app.airPlayVideoDecoder,
+                    advertiser = AirPlayMdnsAdvertiser(applicationContext),
+                    videoUrlBridge = app.media3PlayerController,
+                    keyFilePath = keyFile
                 )
             )
         }

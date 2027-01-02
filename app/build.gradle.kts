@@ -101,6 +101,7 @@ dependencies {
     implementation(project(":core-playback"))
     implementation(project(":protocol-dlna"))
     implementation(project(":protocol-youtube"))
+    implementation(project(":protocol-airplay"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

@@ -7,6 +7,7 @@ enum class DisplaySurface {
     AMBIENT_CLOCK,
     NOW_PLAYING,
     MEDIA3_VIDEO,
+    MIRRORING,
     YOUTUBE_WEBVIEW
 }
 
@@ -16,6 +17,7 @@ object DisplayStateMapper {
         is PlaybackState.Idle, is PlaybackState.Error -> DisplaySurface.AMBIENT_CLOCK
         is PlaybackState.AudioPlaying -> DisplaySurface.NOW_PLAYING
         is PlaybackState.VideoPlaying -> DisplaySurface.MEDIA3_VIDEO
+        is PlaybackState.Mirroring -> DisplaySurface.MIRRORING
         is PlaybackState.WebSessionPlaying -> DisplaySurface.YOUTUBE_WEBVIEW
     }
 

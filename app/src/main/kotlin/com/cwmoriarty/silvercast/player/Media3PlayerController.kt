@@ -10,10 +10,11 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import com.cwmoriarty.silvercast.airplay.AirPlayVideoUrlBridge
 import com.cwmoriarty.silvercast.dlna.DlnaMediaPlayerBridge
 import java.util.concurrent.atomic.AtomicLong
 
-class Media3PlayerController(context: Context) : DlnaMediaPlayerBridge {
+class Media3PlayerController(context: Context) : DlnaMediaPlayerBridge, AirPlayVideoUrlBridge {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val cachedPositionMs = AtomicLong(0L)
@@ -80,6 +81,10 @@ class Media3PlayerController(context: Context) : DlnaMediaPlayerBridge {
                 }
             })
         }
+    }
+
+    override fun loadAndPlay(url: String) {
+        loadAndPlay(url, isVideo = true)
     }
 
     override fun loadAndPlay(url: String, isVideo: Boolean) {

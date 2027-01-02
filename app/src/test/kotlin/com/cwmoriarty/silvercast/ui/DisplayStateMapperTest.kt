@@ -30,17 +30,23 @@ class DisplayStateMapperTest {
                 PlaybackState.WebSessionPlaying(ProtocolId.YOUTUBE, "https://www.youtube.com/tv", "YouTube TV", 0.8f)
             )
         )
+        assertEquals(
+            DisplaySurface.MIRRORING,
+            DisplayStateMapper.surfaceFor(
+                PlaybackState.Mirroring(ProtocolId.AIRPLAY, "iPhone", 1920, 1080, 0.85f)
+            )
+        )
     }
 
     @Test
-    fun `formats active protocol status pills showing DLNA and YouTube TV when enabled`() {
+    fun `formats active protocol status pills showing DLNA, YouTube TV, and AirPlay 2 when enabled`() {
         val pills = DisplayStateMapper.activeProtocolLabels(
-            SilvercastSettings(dlnaEnabled = true, youtubeEnabled = true)
+            SilvercastSettings(dlnaEnabled = true, youtubeEnabled = true, airplayEnabled = true)
         )
-        assertEquals(listOf("DLNA", "YouTube TV"), pills)
+        assertEquals(listOf("DLNA", "YouTube TV", "AirPlay 2"), pills)
 
         val dlnaOnly = DisplayStateMapper.activeProtocolLabels(
-            SilvercastSettings(dlnaEnabled = true, youtubeEnabled = false)
+            SilvercastSettings(dlnaEnabled = true, youtubeEnabled = false, airplayEnabled = false)
         )
         assertEquals(listOf("DLNA"), dlnaOnly)
     }

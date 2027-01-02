@@ -3,6 +3,8 @@ package com.cwmoriarty.silvercast.ui
 import android.annotation.SuppressLint
 import android.os.Handler
 import android.os.Looper
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -15,6 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,9 +43,96 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import com.cwmoriarty.silvercast.airplay.AirPlayVideoDecoder
 import com.cwmoriarty.silvercast.core.PlaybackCommand
 import com.cwmoriarty.silvercast.core.PlaybackState
 import kotlinx.coroutines.delay
+
+@Composable
+fun MirroringScreen(
+    state: PlaybackState.Mirroring,
+    decoder: AirPlayVideoDecoder,
+    onStop: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var showOverlay by remember { mutableStateOf(true) }
+
+    BackHandler(onBack = onStop)
+
+    LaunchedEffect(showOverlay) {
+        if (showOverlay) {
+            delay(4_000L)
+            showOverlay = false
+        }
+    }
+
+    val aspectRatio = (state.width.toFloat() / state.height.coerceAtLeast(1).toFloat())
+        .coerceIn(0.4f, 3.0f)
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .clickable { showOverlay = !showOverlay },
+        contentAlignment = Alignment.Center
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                SurfaceView(ctx).apply {
+                    isClickable = false
+                    isFocusable = false
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    holder.addCallback(object : SurfaceHolder.Callback {
+                        override fun surfaceCreated(holder: SurfaceHolder) {
+                            decoder.attachSurface(holder.surface, state.width, state.height)
+                        }
+
+                        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                            decoder.attachSurface(holder.surface, state.width, state.height)
+                        }
+
+                        override fun surfaceDestroyed(holder: SurfaceHolder) {
+                            decoder.detachSurface()
+                        }
+                    })
+                }
+            },
+            onRelease = {
+                decoder.detachSurface()
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .aspectRatio(aspectRatio, matchHeightConstraintsFirst = true)
+        )
+
+        if (showOverlay) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(24.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text(
+                        text = state.clientName,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                }
+                FilledTonalIconButton(onClick = onStop) {
+                    Icon(imageVector = Icons.Default.Close, contentDescription = "Disconnect mirroring")
+                }
+            }
+        }
+    }
+}
 
 @Composable
 fun Media3VideoScreen(

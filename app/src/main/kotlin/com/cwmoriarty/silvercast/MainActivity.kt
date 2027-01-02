@@ -34,6 +34,7 @@ import com.cwmoriarty.silvercast.ui.AmbientClockScreen
 import com.cwmoriarty.silvercast.ui.DisplayStateMapper
 import com.cwmoriarty.silvercast.ui.DisplaySurface
 import com.cwmoriarty.silvercast.ui.Media3VideoScreen
+import com.cwmoriarty.silvercast.ui.MirroringScreen
 import com.cwmoriarty.silvercast.ui.NowPlayingScreen
 import com.cwmoriarty.silvercast.ui.SettingsSheet
 import com.cwmoriarty.silvercast.ui.YouTubeWebViewScreen
@@ -100,6 +101,20 @@ class MainActivity : ComponentActivity() {
                                     player = app.media3PlayerController.player,
                                     onCommand = { cmd ->
                                         scope.launch { app.playbackCoordinator.dispatchCommand(cmd) }
+                                    }
+                                )
+                            }
+                        }
+                        DisplaySurface.MIRRORING -> {
+                            val mirroring = playbackState as? PlaybackState.Mirroring
+                            if (mirroring != null) {
+                                MirroringScreen(
+                                    state = mirroring,
+                                    decoder = app.airPlayVideoDecoder,
+                                    onStop = {
+                                        scope.launch {
+                                            app.playbackCoordinator.dispatchCommand(PlaybackCommand.Stop)
+                                        }
                                     }
                                 )
                             }

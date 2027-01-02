@@ -31,7 +31,7 @@ class SettingsRepositoryTest {
         assertEquals("Silvercast", settings.deviceName)
         assertTrue(settings.dlnaEnabled)
         assertTrue(settings.youtubeEnabled)
-        assertFalse(settings.airplayEnabled)
+        assertTrue(settings.airplayEnabled)
         assertFalse(settings.spotifyEnabled)
         assertTrue(settings.startOnBoot)
         assertTrue(settings.keepScreenOn)

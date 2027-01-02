@@ -180,10 +180,11 @@ fun SettingsSheet(
 
             SettingToggleRow(
                 title = "AirPlay / AirPlay 2",
-                subtitle = "Coming in Phase 2",
-                checked = false,
-                enabled = false,
-                onCheckedChange = {}
+                subtitle = "Audio, cover art, video casting, and screen mirroring",
+                checked = settings.airplayEnabled,
+                onCheckedChange = { enabled ->
+                    onUpdateSettings { it.copy(airplayEnabled = enabled) }
+                }
             )
 
             SettingToggleRow(
