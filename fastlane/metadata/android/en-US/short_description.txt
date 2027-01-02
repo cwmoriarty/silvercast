@@ -1,1 +1,1 @@
-Always-on smart-display cast receiver for DLNA/UPnP and YouTube TV.
+Always-on smart-display receiver for AirPlay 2, DLNA/UPnP, and YouTube TV.

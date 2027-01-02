@@ -17,13 +17,14 @@ val keystoreProperties = Properties().apply {
 android {
     namespace = "com.cwmoriarty.silvercast"
     compileSdk = 35
+    ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "com.cwmoriarty.silvercast"
         minSdk = 28
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

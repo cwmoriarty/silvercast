@@ -1,0 +1,4 @@
+v0.2.0:
+- Added AirPlay / AirPlay 2 receiver (audio, cover art, video casting, H.264/H.265 screen mirroring)
+- Replaced Ktor HTTP servers with zero-dependency LightweightHttpServer for faster startup and smaller bundle size
+- Added low-latency LAN buffering, idle auto-dimming, and direct YouTube TV launch for TV-code linking

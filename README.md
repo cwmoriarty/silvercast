@@ -13,16 +13,16 @@ Turn an Echo Show 8 (running LineageOS) or any Android/Fire tablet into an alway
 
 ## What Works Out of the Box
 
+- **AirPlay / AirPlay 2 (powered by `UxPlay`):** Stream audio with album art and track info, cast web/HLS video, and mirror screens (H.264 & H.265) from iPhone, iPad, and Mac. *(Single-device playback works on unrooted Android; AirPlay 2 multi-room sync requires privileged PTP ports blocked on unrooted Android.)*
 - **DLNA / UPnP audio and video:** Cast music and videos from BubbleUPnP, VLC, Plex, Jellyfin, and other DLNA apps with album art, play/pause, seek, and volume controls.
 - **YouTube on TV:** Discover Silvercast in the YouTube app's Cast menu or link with a TV code. Plays full-screen via YouTube's TV interface (supports YouTube sign-in and YouTube Premium).
-- **Always-on smart-display UI:** Large landscape clock when idle, automatic switch to Now Playing or full-screen video when a cast starts, and clean handoff when a new source takes over.
+- **Always-on smart-display UI:** Large landscape clock with auto-dimming when idle, automatic switch to Now Playing, full-screen video, or mirroring when a cast starts, and clean handoff when a new source takes over.
 - **Background cast takeover:** Wakes the screen and jumps to the foreground when a cast starts (with a one-time permission prompt).
 
 ### Planned Improvements
-- **Phase 2:** AirPlay / AirPlay 2 (audio, cover art, video casting, and screen mirroring via `UxPlay`).
 - **Phase 3:** Spotify Connect (`librespot`) and automated GitHub Releases / Obtainium / F-Droid updates.
 
-*(Note: Silvercast cannot join native Google Home multi-room speaker groups or play DRM-locked Google Cast streams such as Netflix, because Google restricts those to hardware-certified Cast devices.)*
+*(Note: Silvercast cannot join native Google Home multi-room speaker groups or play DRM-locked Google Cast / FairPlay streams such as Netflix or Apple TV+, because those require hardware-certified DRM credentials.)*
 
 ---
 
@@ -32,7 +32,7 @@ Turn an Echo Show 8 (running LineageOS) or any Android/Fire tablet into an alway
 | --- | --- | --- |
 | **Echo Show 8 (1st & 2nd gen) on LineageOS** | **Yes** | Primary target (`1280×800` landscape UI, `arm64-v8a` + `armeabi-v7a`). |
 | **Android 9+ tablets & phones** | **Yes** | Works on stock Android, LineageOS, microG, or MindTheGapps. |
-| **Android TV / Google TV boxes** | **Yes** | Supports remote D-pad navigation. |
+| **Android TV / Google TV boxes** | **Yes** | Supports remote D-pad and Back navigation. |
 | **Amazon Fire Tablets & Fire TV (Fire OS 7+)** | **Yes** | No jailbreak needed—install via sideload or `adb install`. |
 | **Stock Echo Show (unmodified firmware)** | **No** | Amazon locks out APK sideloading on stock Echo Show firmware. |
 | **Nest Audio/Hub, HomePod, Sonos, Echo Dot** | **No** | Closed firmware; cannot install Android apps. |
@@ -42,6 +42,10 @@ Turn an Echo Show 8 (running LineageOS) or any Android/Fire tablet into an alway
 ## Build from Source
 
 ```bash
+# Clone with native AirPlay 2 submodules (UxPlay, libplist, openssl-cmake)
+git clone --recurse-submodules https://github.com/cwmoriarty/silvercast.git
+cd silvercast
+
 # Run all unit tests
 ./gradlew test
 
